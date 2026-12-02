@@ -1074,6 +1074,22 @@ What changes on the next run:
 - It restarts Telegraf at the end, so inventory changes take effect immediately. On v1.3.0 a rerun could leave Telegraf on the previous configuration until `docker compose restart telegraf`.
 - A Palo Alto firewall can now be declared API-only with `snmp: false` (see [API-Only Firewalls](#api-only-firewalls)). This is optional.
 
+## Upgrade from v1.5.0
+
+For installations made from the `v1.5.0` tag (Sep 2026). No inventory, secret format, or configuration change: pull the project files and regenerate, which rebuilds the Telegraf image on `telegraf:1.40.4-alpine` with the current Alpine security fixes and the updated API collector:
+
+```bash
+git pull --ff-only
+./generate.sh
+docker compose ps
+```
+
+What changes:
+
+- The Palo Alto SNMP dashboards gain a **CPS** tile in their header and a **Throughput averaged over** selector (5 minutes by default); throughput graphs no longer saw-tooth on a steady load.
+- The Palo Alto API dashboards gain **Throughput Received: Dataplane vs Offloaded**; it fills in after the first API polls following the rebuild.
+- `generate.sh` finds the Telegraf image for SNMP discovery whatever the project directory name, which matters for installs unpacked from the GitHub archive.
+
 ## Upgrade an Existing Installation
 
 Use this generic procedure for any other upgrade. Existing inventories remain compatible: without an `api_monitoring` block, API monitoring stays disabled and SNMP behavior is unchanged; the earlier `api_key_env` form is still supported. Always check `CHANGELOG.md` for behavior changes first.
