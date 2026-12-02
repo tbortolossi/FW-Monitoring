@@ -344,6 +344,13 @@ def variable(name: str, label: str, query: str, *, hidden: bool = False, multi: 
     return item
 
 
+def move_down(panels: list[dict], offset: int) -> list[dict]:
+    """Shift top-level panels down by ``offset`` grid units."""
+    for panel in panels:
+        panel["gridPos"]["y"] += offset
+    return panels
+
+
 def stack_rows(panels: list[dict]) -> list[dict]:
     """Place collapsed rows after the overview and keep their panels in order."""
     cursor = max(
@@ -412,30 +419,38 @@ from(bucket: "firewalls")
 '''
 
 
+# The load tiles take two strips under the header: CPU and memory on the first,
+# sessions and throughput on the second. Ten tiles in a single 24-column strip
+# cut most titles at common screen widths. The overview starts below them.
+OVERVIEW_TOP = 12
+
+
 def kpi_panels(y: int) -> list[dict]:
+    """Load tiles on two strips starting at ``y``; widths follow the titles."""
+    sessions_y = y + 4
     return [
-        kpi(3001, "DP CPU (avg)", current_value("paloalto_api_dataplane_cpu", "cpu_pct", "DP CPU", ' and r.core == "average"'), 0, y, "percent",
+        kpi(3001, "DP CPU (avg)", current_value("paloalto_api_dataplane_cpu", "cpu_pct", "DP CPU", ' and r.core == "average"'), 0, y, "percent", w=5,
             levels=LOAD_THRESHOLDS, description="Highest per-dataplane average across all cores. This is the value SNMP reports."),
-        kpi(3009, "DP CPU (active cores)", current_value("paloalto_api_dataplane_cpu", "cpu_active_pct", "DP CPU (active cores)", ' and r.core == "average"'), 3, y, "percent",
+        kpi(3009, "DP CPU (active cores)", current_value("paloalto_api_dataplane_cpu", "cpu_active_pct", "DP CPU (active cores)", ' and r.core == "average"'), 5, y, "percent", w=6,
             levels=LOAD_THRESHOLDS, description=(
                 "Highest per-dataplane average over the cores that process packets. PAN-OS lists every core of a dataplane, "
                 "but only the pan task cores carry traffic (for example 80 of 128 on a PA-5580 dataplane); the others stay at 0% "
                 "and pull the all-core average (DP CPU avg, the SNMP value) far below the real load. Cores with no load at all "
                 "during the minute are excluded."
             )),
-        kpi(3002, "Hottest DP Core", current_value("paloalto_api_dataplane_cpu", "/^cpu_(max_)?pct$/", "Hottest core", ' and r.core != "average"'), 6, y, "percent",
+        kpi(3002, "Hottest DP Core", current_value("paloalto_api_dataplane_cpu", "/^cpu_(max_)?pct$/", "Hottest core", ' and r.core != "average"'), 11, y, "percent", w=5,
             levels=LOAD_THRESHOLDS, description=(
                 "Busiest individual dataplane core. Uses the per-core peak within each minute (cpu_max_pct) when the collector "
                 "provides it and falls back to the per-core one-minute average (cpu_pct): both fields are merged and the highest "
                 "value per minute wins. A high value with a lower average reveals imbalance or saturated cores hidden by the average."
             )),
-        kpi(3003, "MP CPU", current_value("paloalto_api_management", "mp_cpu_pct", "MP CPU"), 9, y, "percent", levels=LOAD_THRESHOLDS, w=2),
-        kpi(3004, "MP RAM", current_value("paloalto_api_management", "memory_used_pct", "MP RAM"), 11, y, "percent", w=2,
+        kpi(3003, "MP CPU", current_value("paloalto_api_management", "mp_cpu_pct", "MP CPU"), 16, y, "percent", levels=LOAD_THRESHOLDS, w=4),
+        kpi(3004, "MP RAM", current_value("paloalto_api_management", "memory_used_pct", "MP RAM"), 20, y, "percent", w=4,
             levels=thresholds(("green", None), ("#EAB839", 85), ("red", 95))),
-        kpi(3005, "Active Sessions", current_value("paloalto_api_sessions", "sessions_active", "Sessions"), 13, y, "short"),
-        kpi(3006, "Session Table", current_value("paloalto_api_sessions", "session_utilization_pct", "Session table"), 16, y, "percent", w=2,
+        kpi(3005, "Active Sessions", current_value("paloalto_api_sessions", "sessions_active", "Sessions"), 0, sessions_y, "short", w=6),
+        kpi(3006, "Session Table", current_value("paloalto_api_sessions", "session_utilization_pct", "Session table"), 6, sessions_y, "percent", w=6,
             levels=thresholds(("green", None), ("#EAB839", 80), ("red", 90))),
-        kpi(3007, "CPS", current_value("paloalto_api_sessions", "cps", "CPS"), 18, y, "cps"),
+        kpi(3007, "CPS", current_value("paloalto_api_sessions", "cps", "CPS"), 12, sessions_y, "cps", w=6),
         kpi(3008, "Throughput (In + Out)", f'''
 from(bucket: "firewalls")
   |> range(start: -30m)
@@ -447,7 +462,7 @@ from(bucket: "firewalls")
   |> group()
   |> sort(columns: ["_time"])
   |> map(fn: (r) => ({{ _time: r._time, _field: "Throughput", _value: r._value * 8.0 }}))
-''', 21, y, "bps", description="Sum of physical Ethernet In and Out rates from hardware octet counters, with a 30-minute sparkline."),
+''', 18, sessions_y, "bps", w=6, description="Sum of physical Ethernet In and Out rates from hardware octet counters, with a 30-minute sparkline."),
     ]
 
 
@@ -1786,7 +1801,7 @@ def add_sources(panels: list[dict]) -> list[dict]:
 
 
 def build_dashboard() -> dict:
-    panels = [*header_panels(), *kpi_panels(4), *overview_panels(), *shared_body(sensors=True, raid=True)]
+    panels = [*header_panels(), *kpi_panels(4), *move_down(overview_panels(), OVERVIEW_TOP - 8), *shared_body(sensors=True, raid=True)]
     hostname_query = '''
 import "influxdata/influxdb/schema"
 schema.tagValues(bucket: "firewalls", tag: "hostname", predicate: (r) => r._measurement == "paloalto_api_sessions", start: -30d)
@@ -1800,7 +1815,7 @@ schema.tagValues(bucket: "firewalls", tag: "hostname", predicate: (r) => r._meas
             "per-dataplane drill-down, a load-test section for capacity ramps and API-only resource metrics."
         ),
         tags=["paloalto", "xml-api", "firewall", "performance"],
-        version=6,
+        version=7,
         panels=add_sources(add_imports(stack_rows(panels))),
         hostname_query=hostname_query,
     )
@@ -1808,7 +1823,7 @@ schema.tagValues(bucket: "firewalls", tag: "hostname", predicate: (r) => r._meas
 
 def build_chassis_dashboard() -> dict:
     shared = offset_ids(
-        copy.deepcopy([*header_panels(), *kpi_panels(4), *overview_panels(), *shared_body(sensors=False, raid=False)]),
+        copy.deepcopy([*header_panels(), *kpi_panels(4), *move_down(overview_panels(), OVERVIEW_TOP - 8), *shared_body(sensors=False, raid=False)]),
         CHASSIS_ID_OFFSET,
     )
     overview = [panel for panel in shared if panel["type"] != "row"]
@@ -1817,10 +1832,10 @@ def build_chassis_dashboard() -> dict:
     cpu["title"] = "CPU MP / DP by Slot"
     # The chassis health strip sits directly under the load strip; everything
     # below it moves down by its height.
-    health = chassis_health_panels(8)
-    health_height = max(panel["gridPos"]["y"] + panel["gridPos"]["h"] for panel in health) - 8
+    health = chassis_health_panels(OVERVIEW_TOP)
+    health_height = max(panel["gridPos"]["y"] + panel["gridPos"]["h"] for panel in health) - OVERVIEW_TOP
     for panel in overview:
-        if panel["gridPos"]["y"] >= 8:
+        if panel["gridPos"]["y"] >= OVERVIEW_TOP:
             panel["gridPos"]["y"] += health_height
     # Chassis-specific sections come first because they are the reason to use
     # this dashboard; the shared sections follow in the standard order.
@@ -1842,7 +1857,7 @@ from(bucket: "firewalls")
             "plus chassis slot inventory, live slot state and power when supported."
         ),
         tags=["paloalto", "xml-api", "chassis", "performance"],
-        version=4,
+        version=5,
         panels=add_sources(add_imports(stack_rows(panels))),
         hostname_query=hostname_query,
     )

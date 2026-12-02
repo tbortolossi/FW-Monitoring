@@ -190,21 +190,38 @@ class PaloAltoApiDashboardTests(unittest.TestCase):
                 self.assertEqual(panels[title]["type"], "timeseries", title)
             self.assertTrue(load_test["collapsed"])
 
+    def _strip(self, dashboard, y):
+        return sorted(
+            (panel for panel in dashboard["panels"] if panel["type"] == "stat" and panel["gridPos"]["y"] == y),
+            key=lambda panel: panel["gridPos"]["x"],
+        )
+
     def test_kpi_strip_shows_all_core_and_active_core_dataplane_cpu(self):
         for dashboard in (self.dashboard, self.chassis_dashboard):
-            strip = sorted(
-                (panel for panel in dashboard["panels"] if panel["type"] == "stat" and panel["gridPos"]["y"] == 4),
-                key=lambda panel: panel["gridPos"]["x"],
-            )
+            strip = self._strip(dashboard, 4)
             self.assertEqual([panel["title"] for panel in strip[:3]], ["DP CPU (avg)", "DP CPU (active cores)", "Hottest DP Core"])
-            # The tiles fill the 24-column row edge to edge without gaps.
-            edges = [(panel["gridPos"]["x"], panel["gridPos"]["x"] + panel["gridPos"]["w"]) for panel in strip]
-            self.assertEqual(edges[0][0], 0)
-            self.assertEqual(edges[-1][1], 24)
-            self.assertTrue(all(end == start for (_, end), (start, _) in zip(edges, edges[1:])))
             query = strip[1]["targets"][0]["query"]
             self.assertIn('r._field == "cpu_active_pct"', query)
             self.assertIn('r.core == "average"', query)
+
+    def test_load_tiles_use_two_full_strips_wide_enough_for_their_titles(self):
+        """Ten tiles in one strip cut their titles; a tile keeps about 3 columns per 10 title characters."""
+        expected = {
+            4: ["DP CPU (avg)", "DP CPU (active cores)", "Hottest DP Core", "MP CPU", "MP RAM"],
+            8: ["Active Sessions", "Session Table", "CPS", "Throughput (In + Out)"],
+        }
+        for dashboard in (self.dashboard, self.chassis_dashboard):
+            for y, titles in expected.items():
+                with self.subTest(dashboard=dashboard["uid"], y=y):
+                    strip = self._strip(dashboard, y)
+                    self.assertEqual([panel["title"] for panel in strip], titles)
+                    # The tiles fill the 24-column row edge to edge without gaps.
+                    edges = [(panel["gridPos"]["x"], panel["gridPos"]["x"] + panel["gridPos"]["w"]) for panel in strip]
+                    self.assertEqual(edges[0][0], 0)
+                    self.assertEqual(edges[-1][1], 24)
+                    self.assertTrue(all(end == start for (_, end), (start, _) in zip(edges, edges[1:])))
+                    for panel in strip:
+                        self.assertGreaterEqual(panel["gridPos"]["w"] * 10, len(panel["title"]) * 3 - 3, panel["title"])
 
     def test_panel_ids_are_unique_and_rows_are_ordered(self):
         for dashboard in (self.dashboard, self.chassis_dashboard):

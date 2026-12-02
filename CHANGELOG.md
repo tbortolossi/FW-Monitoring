@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Palo Alto API dashboards (standard and chassis): the ten current-load tiles now sit on two full-width strips, CPU and memory then sessions and throughput, instead of one. Their titles (`MP CPU`, `Session Table`, `DP CPU (active cores)`, `Throughput (In + Out)`...) were cut to `M...` or `Se...` at common screen widths; they are now complete at 1600 px with the Grafana side menu open. The overview below moves down by one tile height.
+
 ## 1.7.1 - 2026-12-02
 
 ### Fixed
