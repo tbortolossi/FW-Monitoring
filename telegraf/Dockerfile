@@ -13,11 +13,14 @@ RUN echo "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] \
     rm -f /var/lib/mibs/ietf/SNMPv2-PDU && \
     rm -rf /var/lib/apt/lists/*
 
-FROM telegraf:1.40.3-alpine
+FROM telegraf:1.40.4-alpine
 
 USER root
 
-RUN apk add --no-cache python3 net-snmp-tools && \
+# Upgrade the packages of the upstream image first: Alpine publishes security
+# fixes (busybox, OpenSSL, ...) before the Telegraf image is rebuilt on them.
+RUN apk upgrade --no-cache && \
+    apk add --no-cache python3 net-snmp-tools && \
     # Keep the UID used by the previous Debian runtime so existing bind-mounted
     # logs remain writable during an in-place upgrade.
     sed -i 's/^telegraf:x:100:101:/telegraf:x:999:101:/' /etc/passwd && \
