@@ -1,16 +1,24 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 - 2026-12-02
 
 ### Added
 
+- **Throughput Received: Dataplane vs Offloaded** panel in the general section of both Palo Alto API dashboards: the received throughput of the physical ports split into dataplane and offloaded (port minus dataplane) traffic, stacked, with the total line. The API collector now also stores the dataplane `ibytes` / `obytes` of each physical port as `dp_in_octets` / `dp_out_octets`, only when the MAC-level `port` block exists, so a missing port counter never reads as zero offload. Small platforms refresh the port counters late and in bursts, so the estimate takes the smaller of two consecutive window differences over windows of at least 2 minutes, floored at 5% of the total. Rebuild the Telegraf image (`./generate.sh`) to apply.
 - **CPS** tile in the header of the Palo Alto SNMP dashboards (standard and chassis), like the API dashboards: current connections per second from `panSessionCps` with a 30-minute sparkline.
+
+### Security
+
+- Telegraf image vulnerabilities fixed: the image scan failed on `main` and on every pull request since 2026-11-30, when the exception for `CVE-2026-78661` (`golang.org/x/net/html` in Telegraf 1.40.3) expired, and on seven HIGH findings. The image now builds from `telegraf:1.40.4-alpine`, which ships the fixed Go dependency, and runs `apk upgrade` so the fixed Alpine packages (busybox 1.37.0-r31 for `CVE-2026-140044`, OpenSSL 3.5.10 for `CVE-2026-107494` and `CVE-2026-124709`) are installed before the upstream image is rebuilt. The scan reports no HIGH or CRITICAL finding and `.trivyignore.yaml` no longer holds any exception.
 
 ### Fixed
 
-- Telegraf image vulnerabilities: the image scan failed on `main` and on every pull request since 2026-11-30, when the exception for `CVE-2026-78661` (`golang.org/x/net/html` in Telegraf 1.40.3) expired, and on seven HIGH findings. The image now builds from `telegraf:1.40.4-alpine`, which ships the fixed Go dependency, and runs `apk upgrade` so the fixed Alpine packages (busybox 1.37.0-r31 for `CVE-2026-140044`, OpenSSL 3.5.10 for `CVE-2026-107494` and `CVE-2026-124709`) are installed before the upstream image is rebuilt. The scan reports no HIGH or CRITICAL finding and `.trivyignore.yaml` no longer holds any exception.
 - `generate.sh` skipped SNMP discovery on a fresh install unpacked from the GitHub archive, and crashed on the next run with Docker Compose v5.1: `Could not find the Telegraf image for SNMP discovery`, then `CalledProcessError` on `docker compose images -q telegraf`. Compose names the built image after the project directory (`fw-monitoring-main-telegraf` for `FW-Monitoring-main`), while the generator only knew `fw-monitoring-telegraf`, and `docker compose images` lists only images of existing containers and exits non-zero on Compose v5.1. The generator now treats `docker compose images` as a silent hint and looks the image up by the name Compose gives it (`docker compose config --no-interpolate`, which reads no secret). Without discovery, PAN-OS version, chassis mode and version-gated tables were not detected.
 - Palo Alto SNMP dashboards (standard and chassis) showed a steady load as a saw-tooth: a constant 97.5 Gb/s traffic-generator test read between 70 and 128 Gb/s. PAN-OS refreshes the IF-MIB `ifHCInOctets` / `ifHCOutOctets` counters in steps, about every 12 s on a PA-5580 (measured with a 1 s probe), out of phase with the 20 s poll, so each 20 s rate covered one or two refreshes. Throughput is now averaged over a window picked in a new **Throughput averaged over** selector at the top of the dashboard (2, 5 or 10 minutes, 5 by default, or Grafana's interval when it is longer; its ⓘ tooltip explains why) in **Throughput Global Interfaces**, **Throughput ${interface}**, the Load Test peak tiles and the throughput lines of **Throughput vs Dataplane CPU**, whose CPU lines keep their 20 s resolution. **CPU vs Throughput** now plots one point per selected window. A window catches a whole number of counter refreshes, so its error is about one refresh period over its length: a first 2-minute window still drew a regular 90 to 105 Gb/s zigzag on the same test (±5%), 5 minutes reads within ±2% and 10 minutes within ±1%; 2 minutes still shows a load ramp in more detail. Only complete windows are drawn: the first one reads data from before the range and the window still in progress is hidden, which removes the false drop at the right edge of a live graph; the last point can therefore be one window old. Polling faster does not fix this and was not changed. Grafana reloads the provisioned files.
+
+### Changed
+
+- Dependencies: PyYAML `>=6.0.4`, coverage `>=7.17.5` (development), `actions/setup-python` 7.1.0 and `actions/upload-artifact` 7.0.2 in CI.
 
 ## 1.5.0 - 2026-09-24
 
