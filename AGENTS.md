@@ -24,9 +24,10 @@ Keep changes aligned with that goal: simple install, clear configuration, reliab
 ## Repository Shape
 
 - `docker-compose.yaml`: InfluxDB (published on `127.0.0.1:8086` only), custom Telegraf image, and Grafana (pinned 13.2.2, rationale in the file) services, with healthchecks.
+- `docker-compose.renderer.yaml`: optional Grafana image renderer overlay, enabled only through `COMPOSE_FILE` in `.env` (a Compose profile would not do: required variables are interpolated even for inactive profiles). It adds the `renderer` service (built from `renderer/Dockerfile`: pinned upstream release plus `apt-get upgrade`, because the upstream image lags Chromium security fixes; no published port; `AUTH_TOKEN`) and the `GF_RENDERING_*` settings of Grafana; `GRAFANA_RENDERER_TOKEN` is required on both sides. Keep `docker-compose.yaml` working on its own.
 - `firewalls.yml`: user-facing inventory for Palo Alto and Fortinet devices; `firewalls_example.yml` is the committed sample.
 - `.firewalls.generated.yml`: generated inventory enriched from `firewalls.yml`; credentials redacted, mode `0600`, ignored by Git and safe to recreate.
-- `generate.py`: main Python generator. It checks Docker, resolves `${VARIABLE}` references, runs SNMP discovery, enriches inventory, prepares MIBs, writes the API runtime files, renders `telegraf/telegraf.conf`, builds Telegraf, and starts the stack.
+- `generate.py`: main Python generator. It checks Docker, resolves `${VARIABLE}` references, runs SNMP discovery, enriches inventory, prepares MIBs, writes the API runtime files, renders `telegraf/telegraf.conf`, builds the local images (Telegraf, plus the optional image renderer), and starts the stack.
 - `generate.sh`: optional convenience wrapper that creates a local `.venv`, installs `requirements.txt`, and executes `generate.py`.
 - `paloalto_api_key.py`: PAN-OS API key helper; stores the key in `.env` (default `--storage env`) and writes an `${PALOALTO_API_KEY_<HOSTNAME>}` reference into `firewalls.yml`.
 - `telegraf/header.tmpl`: common Telegraf agent (20 s interval) and InfluxDB output config.

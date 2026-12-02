@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Optional Grafana image renderer (`docker-compose.renderer.yaml`) to export panels and dashboards as PNG for people without Grafana access, for example load-test graphs in a report. Off by default; enabled by adding `COMPOSE_FILE=docker-compose.yaml:docker-compose.renderer.yaml` and a `GRAFANA_RENDERER_TOKEN` to `.env`, then `./generate.sh`. The renderer publishes no port and shares its token with Grafana; `GRAFANA_RENDERER_TIMEZONE` sets the time zone of graph axes. Its image is built locally from `grafana/grafana-image-renderer:v5.12.12` with the Debian packages upgraded (`renderer/Dockerfile`): the upstream release carried 109 fixable HIGH/CRITICAL Chromium CVEs, the built image none. Dependabot bumps the base release. Measured on the reference host: about 2.1 GB of disk, a 45 s build, about 15 s and 200 MB of RAM per render.
+
+### Changed
+
+- `generate.sh` builds every locally built image (`docker compose build`) instead of Telegraf only, so the optional image renderer is rebuilt too when enabled; without it the behavior is unchanged.
+
 ## 1.6.0 - 2026-12-02
 
 ### Added

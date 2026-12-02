@@ -22,6 +22,7 @@ The standard Palo Alto and Fortinet dashboards calculate throughput from IF-MIB 
   - `Palo Alto API Performance Monitoring`
   - `Palo Alto API Chassis Monitoring`
 - A **Load Test** section in every dashboard for following a capacity ramp live and reading the peak figures of a test run (see [Follow a Load Test](#follow-a-load-test))
+- An optional Grafana image renderer to export panels and dashboards as images for people without Grafana access (see [Export Graphs as Images](#export-graphs-as-images))
 - Best-effort SNMP discovery of model, software version, and features before the Telegraf configuration is generated
 
 ## Common Tasks
@@ -254,6 +255,34 @@ Throughput comes from the cumulative interface counters (IF-MIB on the SNMP dash
 On the Palo Alto SNMP dashboards, throughput is averaged over the window picked in **Throughput averaged over** at the top of the dashboard: 2, 5 (default) or 10 minutes. PAN-OS does not update the IF-MIB octet counters continuously: it refreshes them in steps, about every 12 seconds on a PA-5580 and every 20 seconds on a PA-440, and these steps are not in phase with the 20-second poll. Any averaging window therefore catches a whole number of refreshes, one more or one less depending on where it falls, and its error is about one refresh period divided by the window length. A steady 97.5 Gb/s test on a PA-5580 read 49 to 119 Gb/s over 20-second windows, and still drew a regular 90 to 105 Gb/s zigzag over 2-minute windows (about 10.3 refreshes per window, so 10 or 11). Over 5 minutes it reads within ±2%, over 10 minutes within ±1%. Pick 2 minutes to follow a load ramp in more detail, 5 or 10 minutes to read a steady load. A short moving average in Grafana does not help: the shorter the window, the larger the error, and polling faster does not help either. Only complete windows are drawn, so on a live graph the last point can be one window old. The Fortinet and API dashboards are unchanged.
 
 For a live demonstration, pick a short time range such as **Last 15 minutes** with the dashboard's automatic refresh; the SNMP load data and the API session and interface counters refresh every 20 seconds, while the API per-core dataplane CPU is the one-minute resource-monitor average and lags the throughput by up to a minute.
+
+### Export Graphs as Images
+
+The optional Grafana image renderer turns a panel or a whole dashboard into a PNG, for example to put load-test graphs in a report or send them to a customer who has no access to Grafana. It is disabled by default because it runs a headless Chromium: the image takes about 2.1 GB of disk, and each render takes about 15 seconds and a few hundred MB of RAM (about 200 MB measured for a full dashboard).
+
+To enable it, add these lines to `.env` (they are commented out in `.env.example`) and regenerate:
+
+```bash
+COMPOSE_FILE=docker-compose.yaml:docker-compose.renderer.yaml
+GRAFANA_RENDERER_TOKEN=<output of: openssl rand -hex 32>
+GRAFANA_RENDERER_TIMEZONE=Europe/Paris   # optional, graph axes are drawn in UTC otherwise
+```
+
+```bash
+./generate.sh
+docker compose ps    # a "renderer" service is now running and healthy
+```
+
+`COMPOSE_FILE` makes every `docker compose` command in the project directory, including the ones `generate.sh` runs, load `docker-compose.renderer.yaml` on top of the main file. It adds the `renderer` service and points Grafana at it. The image is built locally (about 45 seconds) from the pinned `grafana/grafana-image-renderer` release with its Debian packages upgraded: the upstream image always lags Chromium security fixes, and a recent release still carried about a hundred fixable HIGH/CRITICAL Chromium CVEs. Dependabot bumps the pinned release; each `./generate.sh` after a bump rebuilds it, and `docker compose build --pull --no-cache renderer` refreshes it immediately. The renderer publishes no port: only Grafana reaches it over the Compose network, and both share `GRAFANA_RENDERER_TOKEN`.
+
+Once enabled, the share and export menus of Grafana panels and dashboards offer image options. A rendered PNG can also be fetched directly by inserting `/render` in front of a dashboard path, which suits scripted reports:
+
+```text
+http://<docker-host-ip>:3000/render/d-solo/<dashboard-uid>?panelId=<id>&var-hostname=<firewall>&from=now-3h&to=now&width=1200&height=500
+http://<docker-host-ip>:3000/render/d/<dashboard-uid>?var-hostname=<firewall>&from=now-3h&to=now&width=1600&height=1000&kiosk
+```
+
+To disable it again, remove the `COMPOSE_FILE` line from `.env`, then run `docker compose up -d --remove-orphans`, which removes the renderer container and restarts Grafana without it.
 
 ## Python Generator
 
@@ -841,6 +870,7 @@ The XML API can expose much more, but "everything available" is not a safe monit
 ## Security Notes
 
 - **InfluxDB** is published on `127.0.0.1:8086` only. Grafana and Telegraf reach it over the Compose network (`http://influxdb:8086`). To query it from another machine, prefer an SSH tunnel (`ssh -L 8086:127.0.0.1:8086 <user>@<docker-host>`). If it must listen on the network, change the `ports` entry in `docker-compose.yaml` to `"0.0.0.0:8086:8086"` (or a specific host IP) and restrict access with a host firewall or VPN.
+- **Image renderer** (optional, off by default): no published port, a token shared with Grafana through `.env`, and an image built locally with the Debian Chromium security updates applied on top of the pinned upstream release.
 - **Grafana** runs the pinned 13.2.2 release, with self sign-up, usage reporting, and update checks disabled. Keep port 3000 on a trusted administration network or behind a TLS reverse proxy.
 - **Secrets never reach a command line.** SNMP discovery credentials are piped to the discovery container as an `snmp.conf` on stdin; runtime SNMP secrets and API keys reach Telegraf through the mode-`0600` `telegraf/paloalto-api.env` file; API keys are sent in the `X-PAN-KEY` header.
 - `.env`, `firewalls.yml`, `.firewalls.generated.yml` (credentials redacted), and `telegraf/paloalto-api.env` are mode `0600` and ignored by Git. `telegraf.conf` is world-readable but contains only variable references.
