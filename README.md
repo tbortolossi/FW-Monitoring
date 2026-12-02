@@ -41,6 +41,7 @@ The standard Palo Alto and Fortinet dashboards calculate throughput from IF-MIB 
 - [Upgrade from v1.5.0](#upgrade-from-v150)
 - [Upgrade from v1.6.0](#upgrade-from-v160)
 - [Upgrade from v1.7.0](#upgrade-from-v170)
+- [Upgrade from v1.7.1](#upgrade-from-v171)
 - [Upgrade any other installation](#upgrade-an-existing-installation)
 
 ## Requirements
@@ -1109,6 +1110,19 @@ What changes on the next run:
 - For every firewall with `api_monitoring` enabled, it prints `API OK` or why the XML API cannot be reached (rejected key, untrusted TLS certificate, unreachable). This check never stops generation; set `API_CHECK=false` to skip it.
 - It restarts Telegraf at the end, so inventory changes take effect immediately. On v1.3.0 a rerun could leave Telegraf on the previous configuration until `docker compose restart telegraf`.
 - A Palo Alto firewall can now be declared API-only with `snmp: false` (see [API-Only Firewalls](#api-only-firewalls)). This is optional.
+
+## Upgrade from v1.7.1
+
+For installations made from the `v1.7.1` tag (Dec 2026). No inventory, secret format, or configuration change, and no image rebuild. Pull the project files; Grafana reloads the provisioned dashboards on its own within a minute, and `./generate.sh` applies them too:
+
+```bash
+git pull --ff-only
+./generate.sh
+```
+
+What changes:
+
+- On the Palo Alto API dashboards (standard and chassis), the current-load tiles sit on two strips, CPU and memory then sessions and throughput, so their titles are no longer cut. The rest of the dashboard moves down by one tile height.
 
 ## Upgrade from v1.7.0
 
