@@ -64,7 +64,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 7,
+        "w": 6,
         "x": 4,
         "y": 0
       },
@@ -83,8 +83,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 11,
+        "w": 5,
+        "x": 10,
         "y": 0
       },
       "id": 1003,
@@ -102,8 +102,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 7,
-        "x": 17,
+        "w": 6,
+        "x": 15,
         "y": 0
       },
       "id": 1004,
@@ -113,6 +113,66 @@
       },
       "title": "HA Status",
       "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P951FEA4DE68E13C5"
+      },
+      "description": "Global connections per second (new sessions per second) of the firewall, SNMP `panSessionCps`. The value is the latest one-minute maximum; the sparkline shows the last 30 minutes.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "cps",
+          "custom": {},
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 21,
+        "y": 0
+      },
+      "id": 1007,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "query": "from(bucket: \"firewalls\")\n  |> range(start: -30m)\n  |> filter(fn: (r) => r._measurement == \"pan_system\" and r.hostname == \"${hostname}\" and r._field == \"session_cps\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> aggregateWindow(every: 1m, fn: max, createEmpty: false)\n  |> group(columns: [\"_time\"])\n  |> max()\n  |> group()\n  |> sort(columns: [\"_time\"])\n  |> map(fn: (r) => ({ _time: r._time, _field: \"CPS\", _value: float(v: r._value) }))",
+          "refId": "A"
+        }
+      ],
+      "title": "CPS",
+      "type": "stat"
     },
     {
       "datasource": {
@@ -3902,6 +3962,6 @@
   "timezone": "browser",
   "title": "Palo Alto Chassis Monitoring",
   "uid": "palo-chassis-monitoring",
-  "version": 26,
+  "version": 27,
   "weekStart": ""
 }

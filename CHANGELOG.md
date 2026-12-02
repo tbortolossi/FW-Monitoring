@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **CPS** tile in the header of the Palo Alto SNMP dashboards (standard and chassis), like the API dashboards: current connections per second from `panSessionCps` with a 30-minute sparkline.
+
 ### Fixed
 
 - `generate.sh` skipped SNMP discovery on a fresh install unpacked from the GitHub archive, and crashed on the next run with Docker Compose v5.1: `Could not find the Telegraf image for SNMP discovery`, then `CalledProcessError` on `docker compose images -q telegraf`. Compose names the built image after the project directory (`fw-monitoring-main-telegraf` for `FW-Monitoring-main`), while the generator only knew `fw-monitoring-telegraf`, and `docker compose images` lists only images of existing containers and exits non-zero on Compose v5.1. The generator now treats `docker compose images` as a silent hint and looks the image up by the name Compose gives it (`docker compose config --no-interpolate`, which reads no secret). Without discovery, PAN-OS version, chassis mode and version-gated tables were not detected.
