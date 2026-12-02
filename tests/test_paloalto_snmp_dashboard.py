@@ -30,6 +30,20 @@ class PaloAltoSnmpDashboardTests(unittest.TestCase):
         self.assertNotIn('r._value == "Active" or r._value == "Passive"', query)
         self.assertIn('keep(columns: ["_time", "_field", "_value"])', query)
 
+    def test_header_shows_current_cps_tile(self):
+        for name in ("Palo_Dashboard.json", "Palo_Chassis_Dashboard.json"):
+            with self.subTest(dashboard=name):
+                dashboard = json.loads((DASHBOARD_PATH.parent / name).read_text(encoding="utf-8"))
+                header = [panel for panel in dashboard["panels"] if panel["gridPos"]["y"] == 0]
+                self.assertEqual(sum(panel["gridPos"]["w"] for panel in header), 24)
+                tile = next(panel for panel in header if panel["title"] == "CPS")
+                self.assertEqual(tile["type"], "stat")
+                self.assertEqual(tile["fieldConfig"]["defaults"]["unit"], "cps")
+                self.assertEqual(tile["options"]["graphMode"], "area")
+                query = tile["targets"][0]["query"]
+                self.assertIn('r._measurement == "pan_system" and r.hostname == "${hostname}" and r._field == "session_cps"', query)
+                self.assertIn("range(start: -30m)", query)
+
 
 def pipelines(query):
     """Split a Flux query into pipelines: a pipeline starts on a line without '|>'."""
