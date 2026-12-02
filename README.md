@@ -12,7 +12,7 @@ The standard Palo Alto and Fortinet dashboards calculate throughput from IF-MIB 
 
 - InfluxDB 2.7 for time series storage, published on `127.0.0.1:8086` only
 - Grafana 13.2.2 with a provisioned InfluxDB (Flux) datasource
-- A custom Telegraf 1.40.1 (Alpine) image with Net-SNMP, the standard and vendor MIBs, and the Palo Alto API collector
+- A custom Telegraf 1.40.4 (Alpine) image with Net-SNMP, the standard and vendor MIBs, and the Palo Alto API collector
 - Telegraf SNMP polling generated from `firewalls.yml`, split into a 20-second instance for load data and a 60-second instance for slow-moving tables
 - Optional Palo Alto XML API polling for sessions, management-plane resources, per-core dataplane CPU, ingress backlogs, interface state and throughput, HA, storage, environmental sensors, logging and management health, and selected drop counters
 - Five provisioned dashboards:
@@ -246,10 +246,12 @@ Every dashboard has a collapsed **Load Test** section, placed right under the ov
 
 - **Peak tiles** reduced over the selected time range: throughput received and sent, packets per second, connections per second, sessions, dataplane CPU (hottest core on the API dashboards, busiest processor on SNMP), packet-buffer usage (Palo Alto) or busiest processor (Fortinet), and the number of packets dropped during the range. Set the time range to the test window and the tiles show the maxima reached, for example "26.6 Gbps at 100% dataplane CPU".
 - **Throughput vs CPU**: the received and sent throughput of the physical ports on the left axis and the dataplane CPU on the right axis. CPU that climbs faster than throughput, or throughput that flattens while CPU keeps rising, shows where the platform saturates.
-- **CPU vs Throughput**: a scatter plot of CPU against received throughput, one point per minute, the CPU-versus-throughput curve found in vendor test reports. Points piling up at 100% CPU mark the maximum throughput for the traffic mix.
+- **CPU vs Throughput**: a scatter plot of CPU against received throughput, one point per minute (per **Throughput averaged over** window, 5 minutes by default, on the Palo Alto SNMP dashboards), the CPU-versus-throughput curve found in vendor test reports. Points piling up at 100% CPU mark the maximum throughput for the traffic mix.
 - **Packet Rate and Connection Rate**, **Sessions** (with session-table utilization on Palo Alto, NPU offload on Fortinet) and **Drops and Interface Errors** for the duration of the ramp.
 
 Throughput comes from the cumulative interface counters (IF-MIB on the SNMP dashboards, MAC-level port counters `port/rx-bytes` / `port/tx-bytes` of `show counter interface all` on the API dashboards, which include hardware-offloaded flows). For traffic that transits the firewall, the total received on the physical ports is the offered load and matches the throughput figure a test report quotes; the sent total is lower when the firewall drops traffic. Drops are counted from the cumulative drop counters (PAN-COMMON-MIB flow counters, XML API `severity=drop` global counters, or FortiGate processor drop counters), so a clean run reads 0.
+
+On the Palo Alto SNMP dashboards, throughput is averaged over the window picked in **Throughput averaged over** at the top of the dashboard: 2, 5 (default) or 10 minutes. PAN-OS does not update the IF-MIB octet counters continuously: it refreshes them in steps, about every 12 seconds on a PA-5580 and every 20 seconds on a PA-440, and these steps are not in phase with the 20-second poll. Any averaging window therefore catches a whole number of refreshes, one more or one less depending on where it falls, and its error is about one refresh period divided by the window length. A steady 97.5 Gb/s test on a PA-5580 read 49 to 119 Gb/s over 20-second windows, and still drew a regular 90 to 105 Gb/s zigzag over 2-minute windows (about 10.3 refreshes per window, so 10 or 11). Over 5 minutes it reads within ±2%, over 10 minutes within ±1%. Pick 2 minutes to follow a load ramp in more detail, 5 or 10 minutes to read a steady load. A short moving average in Grafana does not help: the shorter the window, the larger the error, and polling faster does not help either. Only complete windows are drawn, so on a live graph the last point can be one window old. The Fortinet and API dashboards are unchanged.
 
 For a live demonstration, pick a short time range such as **Last 15 minutes** with the dashboard's automatic refresh; the SNMP load data and the API session and interface counters refresh every 20 seconds, while the API per-core dataplane CPU is the one-minute resource-monitor average and lags the throughput by up to a minute.
 
@@ -260,7 +262,7 @@ For a live demonstration, pick a short time range such as **Last 15 minutes** wi
 - `requirements.txt` contains the Python dependencies: `PyYAML` and `Jinja2`.
 - `requirements-dev.txt` adds the coverage and dependency-audit tools used by CI.
 
-The custom Telegraf runtime uses the official `telegraf:1.40.1-alpine` image. A build-only Debian stage downloads the standard IANA/IETF MIB corpus required for ENTITY-based chassis monitoring; Debian packages are not copied into the final image. The runtime preserves Telegraf UID `999` so log directories created by earlier Debian-based releases remain writable during an in-place upgrade. The image supports `amd64` and `arm64`; the upstream Alpine image does not publish an `arm/v7` variant.
+The custom Telegraf runtime uses the official `telegraf:1.40.4-alpine` image. A build-only Debian stage downloads the standard IANA/IETF MIB corpus required for ENTITY-based chassis monitoring; Debian packages are not copied into the final image. The runtime preserves Telegraf UID `999` so log directories created by earlier Debian-based releases remain writable during an in-place upgrade. The image supports `amd64` and `arm64`; the upstream Alpine image does not publish an `arm/v7` variant.
 
 On each run, the generator:
 
@@ -853,7 +855,7 @@ This section is for installations still running v1.0.2 (tag `v1.0.2`, up to comm
 | Area | v1.0.2 | Now |
 | --- | --- | --- |
 | Palo Alto XML API | not available | optional, per firewall (`api_monitoring`) |
-| Telegraf image | Debian-based Telegraf 1.32 | Alpine-based Telegraf 1.40.1, same UID `999` |
+| Telegraf image | Debian-based Telegraf 1.32 | Alpine-based Telegraf 1.40.4, same UID `999` |
 | SNMP secrets | clear text in `firewalls.yml`, `.firewalls.generated.yml`, and `telegraf.conf` | `${VARIABLE}` references to `.env` supported; `telegraf.conf` holds only `$FIREWALL_SNMP_*` references; generated inventory is redacted |
 | `.env` | InfluxDB and Grafana only | also firewall secrets and API keys (optional) |
 | Grafana | 11.1.4 | 13.2.2 |
@@ -869,7 +871,7 @@ The upgrade keeps your inventory, history, and Grafana users. Plan a few minutes
 docker compose version    # must be v2.24.0 or later
 ```
 
-Older Compose plugins reject the optional `env_file` entry used by the Telegraf service; update the `docker-compose-plugin` package first. The host needs outbound HTTPS to pull `grafana/grafana:13.2.2`, `telegraf:1.40.1-alpine`, and `debian:bookworm-slim`.
+Older Compose plugins reject the optional `env_file` entry used by the Telegraf service; update the `docker-compose-plugin` package first. The host needs outbound HTTPS to pull `grafana/grafana:13.2.2`, `telegraf:1.40.4-alpine`, and `debian:bookworm-slim`.
 
 ### 2. Back Up
 
@@ -994,7 +996,7 @@ During this run the generator:
 
 ```bash
 docker compose ps                                  # three services, influxdb and grafana "healthy"
-docker compose images                              # grafana 13.2.2, telegraf built from 1.40.1-alpine
+docker compose images                              # grafana 13.2.2, telegraf built from 1.40.4-alpine
 grep -c 'FIREWALL_SNMP_' telegraf/telegraf.conf    # > 0: SNMP secrets are referenced, not written
 ls -l telegraf/paloalto-api.env .firewalls.generated.yml   # both -rw-------
 tail -50 logs/telegraf/telegraf.log                # no SNMP timeouts or authentication errors
