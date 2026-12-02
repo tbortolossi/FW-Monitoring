@@ -1104,6 +1104,21 @@ What changes on the next run:
 - It restarts Telegraf at the end, so inventory changes take effect immediately. On v1.3.0 a rerun could leave Telegraf on the previous configuration until `docker compose restart telegraf`.
 - A Palo Alto firewall can now be declared API-only with `snmp: false` (see [API-Only Firewalls](#api-only-firewalls)). This is optional.
 
+## Upgrade from v1.6.0
+
+For installations made from the `v1.6.0` tag (Dec 2026). No inventory, secret format, or configuration change, and nothing changes until you opt in:
+
+```bash
+git pull --ff-only
+./generate.sh
+docker compose ps
+```
+
+What changes:
+
+- A Grafana image renderer is available as an option, to export panels and dashboards as images (see [Export Graphs as Images](#export-graphs-as-images)). It stays off unless you add `COMPOSE_FILE` and `GRAFANA_RENDERER_TOKEN` to `.env`.
+- `generate.sh` now builds every locally built image (`docker compose build`): Telegraf only, unless the renderer is enabled.
+
 ## Upgrade from v1.5.0
 
 For installations made from the `v1.5.0` tag (Sep 2026). No inventory, secret format, or configuration change: pull the project files and regenerate, which rebuilds the Telegraf image on `telegraf:1.40.4-alpine` with the current Alpine security fixes and the updated API collector:
