@@ -38,6 +38,9 @@ The standard Palo Alto and Fortinet dashboards calculate throughput from IF-MIB 
 - [Upgrade from v1.1.0](#upgrade-from-v110)
 - [Upgrade from v1.2.0](#upgrade-from-v120)
 - [Upgrade from v1.3.0](#upgrade-from-v130)
+- [Upgrade from v1.5.0](#upgrade-from-v150)
+- [Upgrade from v1.6.0](#upgrade-from-v160)
+- [Upgrade from v1.7.0](#upgrade-from-v170)
 - [Upgrade any other installation](#upgrade-an-existing-installation)
 
 ## Requirements
@@ -1106,6 +1109,22 @@ What changes on the next run:
 - For every firewall with `api_monitoring` enabled, it prints `API OK` or why the XML API cannot be reached (rejected key, untrusted TLS certificate, unreachable). This check never stops generation; set `API_CHECK=false` to skip it.
 - It restarts Telegraf at the end, so inventory changes take effect immediately. On v1.3.0 a rerun could leave Telegraf on the previous configuration until `docker compose restart telegraf`.
 - A Palo Alto firewall can now be declared API-only with `snmp: false` (see [API-Only Firewalls](#api-only-firewalls)). This is optional.
+
+## Upgrade from v1.7.0
+
+For installations made from the `v1.7.0` tag (Dec 2026). No inventory, secret format, or configuration change. Run the update as your normal user, without `sudo`:
+
+```bash
+git pull --ff-only
+./generate.sh
+docker compose ps
+```
+
+What changes:
+
+- `sudo ./generate.sh` now only prepares the host: it installs Docker if needed, adds your user to the `docker` group, then stops without generating anything. If you used to run `sudo ./generate.sh` for every refresh, run `./generate.sh` without `sudo` from now on.
+- If an earlier `sudo ./generate.sh` left `.venv` or generated files owned by root, `./generate.sh` stops and prints the `sudo chown -R ...` command to run once.
+- Right after being added to the `docker` group, `./generate.sh` works without a new login: it restarts itself through `sg docker` for that run.
 
 ## Upgrade from v1.6.0
 
