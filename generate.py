@@ -1193,8 +1193,10 @@ def check_paloalto_api_access(firewalls, source=None):
 
 
 def start_stack():
-    print("Building Telegraf image...")
-    run(["docker", "compose", "build", "telegraf"])
+    # Every locally built image: Telegraf, plus the optional image renderer
+    # when docker-compose.renderer.yaml is enabled through COMPOSE_FILE.
+    print("Building local images...")
+    run(["docker", "compose", "build"])
     print("Starting or refreshing the Docker stack...")
     run(["docker", "compose", "up", "-d"])
     # telegraf.conf and paloalto-api.json are bind mounts: Compose does not

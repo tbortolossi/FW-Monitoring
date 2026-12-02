@@ -489,7 +489,7 @@ class GeneratorCoreTests(unittest.TestCase):
         self.assertEqual(
             [call.args[0] for call in run.call_args_list],
             [
-                ["docker", "compose", "build", "telegraf"],
+                ["docker", "compose", "build"],
                 ["docker", "compose", "up", "-d"],
                 ["docker", "compose", "restart", "telegraf"],
                 ["docker", "compose", "ps"],
