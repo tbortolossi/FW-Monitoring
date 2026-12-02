@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `generate.sh` on a fresh host: `sudo ./generate.sh` now only prepares the host (installs Docker on Debian/Ubuntu if needed and adds the operator to the `docker` group, also when Docker was already installed), then stops, so `.venv` and the generated files no longer become root-owned. Run `./generate.sh` as the normal user afterwards: it restarts itself through `sg docker` when the user was just added to the group, so no new login is needed, and it stops with the exact `sudo chown` command when it finds project files left root-owned by an older sudo run. Operators who ran `sudo ./generate.sh` for every refresh now get the setup message and run `./generate.sh` without sudo from then on; a plain root login still runs the full generation.
+
 ## 1.7.0 - 2026-12-02
 
 ### Added
