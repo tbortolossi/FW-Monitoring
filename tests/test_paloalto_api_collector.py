@@ -167,7 +167,10 @@ class CollectorParsingTests(unittest.TestCase):
         indexed = {(tags["dataplane"], tags["core"]): fields for tags, fields in parse_dataplane_resources(result)}
         # The maximum is stored separately and never mixed into cpu_pct.
         self.assertEqual(indexed[("dp0", "0")], {"cpu_pct": 12.0, "cpu_max_pct": 99.0})
-        self.assertEqual(indexed[("dp0", "average")], {"cpu_pct": 12.0, "cpu_max_pct": 99.0})
+        self.assertEqual(
+            indexed[("dp0", "average")],
+            {"cpu_pct": 12.0, "cpu_active_pct": 12.0, "active_cores": 1, "cpu_max_pct": 99.0},
+        )
 
     def test_dataplane_average_point_uses_mean_of_averages_and_max_of_maxima(self):
         result = ET.fromstring(
@@ -180,9 +183,48 @@ class CollectorParsingTests(unittest.TestCase):
         )
         indexed = {(tags["dataplane"], tags["core"]): fields for tags, fields in parse_dataplane_resources(result)}
         self.assertEqual(indexed[("s1dp0", "1")], {"cpu_pct": 30.0, "cpu_max_pct": 80.0})
-        self.assertEqual(indexed[("s1dp0", "average")], {"cpu_pct": 20.0, "cpu_max_pct": 80.0})
+        self.assertEqual(
+            indexed[("s1dp0", "average")],
+            {"cpu_pct": 20.0, "cpu_active_pct": 20.0, "active_cores": 2, "cpu_max_pct": 80.0},
+        )
         line = line_protocol("m", {}, indexed[("s1dp0", "average")])
-        self.assertEqual(line, "m cpu_max_pct=80.0,cpu_pct=20.0")
+        self.assertEqual(line, "m active_cores=2i,cpu_active_pct=20.0,cpu_max_pct=80.0,cpu_pct=20.0")
+
+    def test_dataplane_active_core_average_skips_cores_that_never_ran(self):
+        # PA-5580 dataplane under load: core 0 and cores 81-127 stay at 0% (not
+        # pan task cores), cores 1-80 process packets at about 72%.
+        averages = "".join(
+            f"<entry><coreid>{core}</coreid><value>{72 if 1 <= core <= 80 else 0}</value></entry>" for core in range(128)
+        )
+        maxima = "".join(
+            f"<entry><coreid>{core}</coreid><value>{85 if 1 <= core <= 80 else 0}</value></entry>" for core in range(128)
+        )
+        result = ET.fromstring(
+            "<result><data-processors><s1dp0><minute>"
+            f"<cpu-load-average>{averages}</cpu-load-average><cpu-load-maximum>{maxima}</cpu-load-maximum>"
+            "</minute></s1dp0></data-processors></result>"
+        )
+        indexed = {(tags["dataplane"], tags["core"]): fields for tags, fields in parse_dataplane_resources(result)}
+        summary = indexed[("s1dp0", "average")]
+        self.assertEqual(summary["cpu_pct"], 72 * 80 / 128)
+        self.assertEqual(summary["cpu_active_pct"], 72.0)
+        self.assertEqual(summary["active_cores"], 80)
+
+    def test_dataplane_active_core_average_without_maximum_or_load(self):
+        # Without a maximum table the per-core average decides; an idle
+        # dataplane reports 0.0 rather than no value.
+        result = ET.fromstring(
+            "<result><data-processors><dp0><second><cpu-load-average>"
+            "<entry><coreid>0</coreid><value>0</value></entry>"
+            "<entry><coreid>1</coreid><value>40</value></entry>"
+            "</cpu-load-average></second></dp0><dp1><second><cpu-load-average>"
+            "<entry><coreid>0</coreid><value>0</value></entry>"
+            "</cpu-load-average></second></dp1></data-processors></result>"
+        )
+        indexed = {(tags["dataplane"], tags["core"]): fields for tags, fields in parse_dataplane_resources(result)}
+        self.assertEqual(indexed[("dp0", "average")]["cpu_active_pct"], 40.0)
+        self.assertEqual(indexed[("dp1", "average")]["cpu_active_pct"], 0.0)
+        self.assertEqual(indexed[("dp1", "average")]["active_cores"], 0)
 
     def test_dataplane_command_reads_last_minute(self):
         self.assertIn("<minute><last>1</last></minute>", DATAPLANE_COMMAND)
@@ -280,6 +322,57 @@ class CollectorParsingTests(unittest.TestCase):
                 ),
                 ({"interface": "ethernet1/2"}, {"in_octets": 0, "out_octets": 7528446}),
             ],
+        )
+
+    def test_port_mac_counters_include_offloaded_traffic(self):
+        # Shape of PAN-OS 11/12 output under a load test with offloaded UDP:
+        # the dataplane ibytes/obytes counted only about half of the traffic.
+        result = ET.fromstring(
+            "<result><hw><entry><name>ethernet1/11</name>"
+            "<ibytes>13923248051098</ibytes><obytes>23137800987779</obytes>"
+            "<ipackets>77527388823</ipackets><opackets>37396997934</opackets>"
+            "<ierrors>0</ierrors><idrops>0</idrops>"
+            "<port><link-down>0</link-down><rx-broadcast>16</rx-broadcast>"
+            "<rx-bytes>34276928149555</rx-bytes><rx-discards>0</rx-discards>"
+            "<rx-error>0</rx-error><rx-multicast>95833</rx-multicast>"
+            "<rx-unicast>91353449553</rx-unicast><tx-broadcast>49</tx-broadcast>"
+            "<tx-bytes>26526647391272</tx-bytes><tx-error>0</tx-error>"
+            "<tx-multicast>10598</tx-multicast><tx-unicast>39630544405</tx-unicast>"
+            "</port></entry></hw></result>"
+        )
+        [(tags, fields)] = parse_interface_counters(result)
+        self.assertEqual(tags, {"interface": "ethernet1/11"})
+        self.assertEqual(fields["in_octets"], 34276928149555)
+        self.assertEqual(fields["out_octets"], 26526647391272)
+        # The dataplane counters stay available to estimate the offloaded share.
+        self.assertEqual(fields["dp_in_octets"], 13923248051098)
+        self.assertEqual(fields["dp_out_octets"], 23137800987779)
+        self.assertEqual(fields["in_packets"], 91353449553 + 95833 + 16)
+        self.assertEqual(fields["out_packets"], 39630544405 + 10598 + 49)
+        self.assertEqual(fields["in_errors"], 0)
+        self.assertEqual(fields["in_discards"], 0)
+        self.assertEqual(fields["out_errors"], 0)
+        self.assertEqual(fields["link_down_count"], 0)
+
+    def test_dataplane_octets_need_the_port_counter_of_the_same_direction(self):
+        result = ET.fromstring(
+            "<result><hw><entry><name>ethernet1/1</name><ibytes>10</ibytes>"
+            "<obytes>20</obytes><port><rx-bytes>30</rx-bytes></port></entry></hw></result>"
+        )
+        self.assertEqual(
+            parse_interface_counters(result),
+            [({"interface": "ethernet1/1"}, {"in_octets": 30, "dp_in_octets": 10, "out_octets": 20})],
+        )
+
+    def test_partial_port_frame_counters_keep_dataplane_packets(self):
+        result = ET.fromstring(
+            "<result><hw><entry><name>ethernet1/1</name><ipackets>10</ipackets>"
+            "<opackets>20</opackets><port><rx-unicast>30</rx-unicast><tx-bytes>40</tx-bytes>"
+            "</port></entry></hw></result>"
+        )
+        self.assertEqual(
+            parse_interface_counters(result),
+            [({"interface": "ethernet1/1"}, {"in_packets": 10, "out_packets": 20, "out_octets": 40})],
         )
 
     def test_interface_status_merges_hardware_and_logical_details(self):

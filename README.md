@@ -12,7 +12,7 @@ The standard Palo Alto and Fortinet dashboards calculate throughput from IF-MIB 
 
 - InfluxDB 2.7 for time series storage, published on `127.0.0.1:8086` only
 - Grafana 13.2.2 with a provisioned InfluxDB (Flux) datasource
-- A custom Telegraf 1.40.1 (Alpine) image with Net-SNMP, the standard and vendor MIBs, and the Palo Alto API collector
+- A custom Telegraf 1.40.4 (Alpine) image with Net-SNMP, the standard and vendor MIBs, and the Palo Alto API collector
 - Telegraf SNMP polling generated from `firewalls.yml`, split into a 20-second instance for load data and a 60-second instance for slow-moving tables
 - Optional Palo Alto XML API polling for sessions, management-plane resources, per-core dataplane CPU, ingress backlogs, interface state and throughput, HA, storage, environmental sensors, logging and management health, and selected drop counters
 - Five provisioned dashboards:
@@ -21,6 +21,8 @@ The standard Palo Alto and Fortinet dashboards calculate throughput from IF-MIB 
   - `Fortinet Firewall Monitoring`
   - `Palo Alto API Performance Monitoring`
   - `Palo Alto API Chassis Monitoring`
+- A **Load Test** section in every dashboard for following a capacity ramp live and reading the peak figures of a test run (see [Follow a Load Test](#follow-a-load-test))
+- An optional Grafana image renderer to export panels and dashboards as images for people without Grafana access (see [Export Graphs as Images](#export-graphs-as-images))
 - Best-effort SNMP discovery of model, software version, and features before the Telegraf configuration is generated
 
 ## Common Tasks
@@ -242,6 +244,49 @@ docker compose logs --tail=100 telegraf
 tail -100 logs/telegraf/telegraf.log
 ```
 
+### Follow a Load Test
+
+Every dashboard has a collapsed **Load Test** section, placed right under the overview, for a proof-of-concept or capacity test driven by a traffic generator. It shows on one screen the figures a performance test report is built from, so a customer can watch the ramp live and the engineer can read the results without leaving Grafana:
+
+- **Peak tiles** reduced over the selected time range: throughput received and sent, packets per second, connections per second, sessions, dataplane CPU (hottest core on the API dashboards, busiest processor on SNMP), packet-buffer usage (Palo Alto) or busiest processor (Fortinet), and the number of packets dropped during the range. Set the time range to the test window and the tiles show the maxima reached, for example "26.6 Gbps at 100% dataplane CPU".
+- **Throughput vs CPU**: the received and sent throughput of the physical ports on the left axis and the dataplane CPU on the right axis. CPU that climbs faster than throughput, or throughput that flattens while CPU keeps rising, shows where the platform saturates.
+- **CPU vs Throughput**: a scatter plot of CPU against received throughput, one point per minute (per **Throughput averaged over** window, 5 minutes by default, on the Palo Alto SNMP dashboards), the CPU-versus-throughput curve found in vendor test reports. Points piling up at 100% CPU mark the maximum throughput for the traffic mix.
+- **Packet Rate and Connection Rate**, **Sessions** (with session-table utilization on Palo Alto, NPU offload on Fortinet) and **Drops and Interface Errors** for the duration of the ramp.
+
+Throughput comes from the cumulative interface counters (IF-MIB on the SNMP dashboards, MAC-level port counters `port/rx-bytes` / `port/tx-bytes` of `show counter interface all` on the API dashboards, which include hardware-offloaded flows). For traffic that transits the firewall, the total received on the physical ports is the offered load and matches the throughput figure a test report quotes; the sent total is lower when the firewall drops traffic. Drops are counted from the cumulative drop counters (PAN-COMMON-MIB flow counters, XML API `severity=drop` global counters, or FortiGate processor drop counters), so a clean run reads 0.
+
+On the Palo Alto SNMP dashboards, throughput is averaged over the window picked in **Throughput averaged over** at the top of the dashboard: 2, 5 (default) or 10 minutes. PAN-OS does not update the IF-MIB octet counters continuously: it refreshes them in steps, about every 12 seconds on a PA-5580 and every 20 seconds on a PA-440, and these steps are not in phase with the 20-second poll. Any averaging window therefore catches a whole number of refreshes, one more or one less depending on where it falls, and its error is about one refresh period divided by the window length. A steady 97.5 Gb/s test on a PA-5580 read 49 to 119 Gb/s over 20-second windows, and still drew a regular 90 to 105 Gb/s zigzag over 2-minute windows (about 10.3 refreshes per window, so 10 or 11). Over 5 minutes it reads within ±2%, over 10 minutes within ±1%. Pick 2 minutes to follow a load ramp in more detail, 5 or 10 minutes to read a steady load. A short moving average in Grafana does not help: the shorter the window, the larger the error, and polling faster does not help either. Only complete windows are drawn, so on a live graph the last point can be one window old. The Fortinet and API dashboards are unchanged.
+
+For a live demonstration, pick a short time range such as **Last 15 minutes** with the dashboard's automatic refresh; the SNMP load data and the API session and interface counters refresh every 20 seconds, while the API per-core dataplane CPU is the one-minute resource-monitor average and lags the throughput by up to a minute.
+
+### Export Graphs as Images
+
+The optional Grafana image renderer turns a panel or a whole dashboard into a PNG, for example to put load-test graphs in a report or send them to a customer who has no access to Grafana. It is disabled by default because it runs a headless Chromium: the image takes about 2.1 GB of disk, and each render takes about 15 seconds and a few hundred MB of RAM (about 200 MB measured for a full dashboard).
+
+To enable it, add these lines to `.env` (they are commented out in `.env.example`) and regenerate:
+
+```bash
+COMPOSE_FILE=docker-compose.yaml:docker-compose.renderer.yaml
+GRAFANA_RENDERER_TOKEN=<output of: openssl rand -hex 32>
+GRAFANA_RENDERER_TIMEZONE=Europe/Paris   # optional, graph axes are drawn in UTC otherwise
+```
+
+```bash
+./generate.sh
+docker compose ps    # a "renderer" service is now running and healthy
+```
+
+`COMPOSE_FILE` makes every `docker compose` command in the project directory, including the ones `generate.sh` runs, load `docker-compose.renderer.yaml` on top of the main file. It adds the `renderer` service and points Grafana at it. The image is built locally (about 45 seconds) from the pinned `grafana/grafana-image-renderer` release with its Debian packages upgraded: the upstream image always lags Chromium security fixes, and a recent release still carried about a hundred fixable HIGH/CRITICAL Chromium CVEs. Dependabot bumps the pinned release; each `./generate.sh` after a bump rebuilds it, and `docker compose build --pull --no-cache renderer` refreshes it immediately. The renderer publishes no port: only Grafana reaches it over the Compose network, and both share `GRAFANA_RENDERER_TOKEN`.
+
+Once enabled, the share and export menus of Grafana panels and dashboards offer image options. A rendered PNG can also be fetched directly by inserting `/render` in front of a dashboard path, which suits scripted reports:
+
+```text
+http://<docker-host-ip>:3000/render/d-solo/<dashboard-uid>?panelId=<id>&var-hostname=<firewall>&from=now-3h&to=now&width=1200&height=500
+http://<docker-host-ip>:3000/render/d/<dashboard-uid>?var-hostname=<firewall>&from=now-3h&to=now&width=1600&height=1000&kiosk
+```
+
+To disable it again, remove the `COMPOSE_FILE` line from `.env`, then run `docker compose up -d --remove-orphans`, which removes the renderer container and restarts Grafana without it.
+
 ## Python Generator
 
 - `generate.py` contains the generation logic and is the main entry point.
@@ -249,7 +294,7 @@ tail -100 logs/telegraf/telegraf.log
 - `requirements.txt` contains the Python dependencies: `PyYAML` and `Jinja2`.
 - `requirements-dev.txt` adds the coverage and dependency-audit tools used by CI.
 
-The custom Telegraf runtime uses the official `telegraf:1.40.1-alpine` image. A build-only Debian stage downloads the standard IANA/IETF MIB corpus required for ENTITY-based chassis monitoring; Debian packages are not copied into the final image. The runtime preserves Telegraf UID `999` so log directories created by earlier Debian-based releases remain writable during an in-place upgrade. The image supports `amd64` and `arm64`; the upstream Alpine image does not publish an `arm/v7` variant.
+The custom Telegraf runtime uses the official `telegraf:1.40.4-alpine` image. A build-only Debian stage downloads the standard IANA/IETF MIB corpus required for ENTITY-based chassis monitoring; Debian packages are not copied into the final image. The runtime preserves Telegraf UID `999` so log directories created by earlier Debian-based releases remain writable during an in-place upgrade. The image supports `amd64` and `arm64`; the upstream Alpine image does not publish an `arm/v7` variant.
 
 On each run, the generator:
 
@@ -796,10 +841,13 @@ Notes:
 `Palo Alto API Performance Monitoring` works for compact and multi-dataplane systems and reads only XML API measurements:
 
 - A current-load strip with 30-minute sparklines: DP CPU average, hottest DP core (including the one-minute peak), MP CPU and RAM, sessions, session table, CPS, and throughput.
-- CPU, RAM, session-utilization, resource-pressure, and per-core panels with dashed 70% and 90% guide lines; a hottest-core line and an active-core summary per dataplane.
-- An **Ingress Backlog by Dataplane** overview panel, a link-utilization table, worst-dataplane resource pressure, and the global drop rate stacked by counter category.
-- Collapsible sections for HA (role timeline, sync state, and an **HA Links and Monitoring** table), interfaces and errors/discards, one repeated section per VSYS, zones and logical interfaces, one section per dataplane, session protocols, DoS/zone-protection drops, filtered global counters, MP load/storage, and environmental sensors split into temperature, fan, power, and alarm panels.
+- CPU, RAM, session-utilization, resource-pressure, and per-core panels with dashed 70% and 90% guide lines. The **CPU MP / DP** overview shows the management plane, the average of all dataplanes (multi-dataplane systems only), the active-core average of all dataplanes, and one all-core average per dataplane; hottest-core and active-core lines are also in each dataplane's CPU summary.
+- **DP CPU (avg)** and **DP CPU (active cores)** tiles. PAN-OS lists every core of a dataplane in `resource-monitor`, but only the pan task cores process packets: on a PA-5580 dataplane, 80 of the 128 listed cores. The others stay at exactly 0% and halve the all-core average, which is also the value SNMP `hrProcessorLoad` reports (45% all-core for 72% on the packet-processing cores during a load test). The collector writes `cpu_active_pct` (mean of the cores with any load in the minute) and `active_cores` on each dataplane's `core=average` point; the active-core figure is the one that reaches 100% at saturation. It is also drawn in the Load Test ramp and scatter plot.
+- A **Throughput Received: Dataplane vs Offloaded** panel. The physical ports count every received frame, while the dataplane counter (`ibytes`) misses hardware-offloaded flows, so the difference estimates the offloaded traffic. It is an estimate: it also includes frames dropped before the dataplane and framing overhead, it is averaged over at least 2 minutes, and it reads 0 below 5% of the total because small platforms refresh their port counters in bursts. A firewall without offload, such as a PA-440, shows 0. SNMP has no dataplane byte counter, so the SNMP dashboards have no equivalent.
+- An **Ingress Backlog by Dataplane** overview panel, a link-utilization table (interface, In %, Out %, rates, and speed, readable without scrolling), worst-dataplane resource pressure, and the global drop rate stacked by counter category.
+- Collapsible sections for HA (role timeline, sync state, and an **HA Links and Monitoring** table), interfaces and errors/discards, a **VSYS** section and a **Dataplanes** section whose panels repeat side by side for every VSYS or dataplane, zones and logical interfaces, session protocols, DoS/zone-protection drops, filtered global counters, MP load/storage, and environmental sensors split into temperature, fan, power, and alarm panels.
 - A collapsed **Logging and Management Health** section: log rate, logs discarded, content versions, management processes not running, GlobalProtect users, and RAID state.
+- A collapsed **Load Test** section with the peak figures of the selected range, a throughput-versus-dataplane-CPU ramp and the CPU-versus-throughput curve, described in [Follow a Load Test](#follow-a-load-test).
 
 The XML API reveals dataplane saturation that SNMP hides. SNMP and the API both report the average of all dataplane cores, including cores that never process packets and stay at 0%. On a PA-5500, for example, both report about 57% while every active core is above 90%. The API dashboards therefore also show the hottest core, the active-core average, and a per-core load map for every dataplane.
 
@@ -814,7 +862,7 @@ Fixed multi-dataplane models such as PA-5580 get the per-DP, interface, MP, sens
 
 Every API panel carries an (i) icon next to its title. Hovering it shows what the panel means plus the PAN-OS CLI command behind the data (for example `show session info` or `show running resource-monitor minute last 1`) and its default polling interval, so a value can be checked on the firewall itself. The mapping lives in `MEASUREMENT_SOURCES` in `scripts/build_paloalto_api_dashboard.py`.
 
-Per-VSYS sessions come from `show session meter`. Per-zone and per-VSYS throughput come from the logical interface (`ifnet`) counters already returned by `show counter interface all`, tagged with the zone and VSYS learned from `show interface all`. Per-VSYS CPS and packet rate come from `show session info` scoped to each VSYS (the SNMP `panVsysTotalCps` equivalent); VSYS slots that `show session meter` lists but PAN-OS reports as not configured are skipped and probed again every `system_interval`. The XML API has no per-zone CPS equivalent to the SNMP zone CPS objects, so zone CPS remains SNMP-only. Global throughput uses only the hardware `ibytes` / `obytes` counters of physical Ethernet ports, so aggregate `internal`, `vlan`, `loopback`, and `tunnel` counters are not double-counted. The repeated per-interface throughput and errors/discards panels cover the same interfaces as the SNMP dashboard: physical ports from the hardware counters, and subinterfaces, tunnels, VLAN, loopback and aggregate interfaces from the logical (`ifnet`) counters.
+Per-VSYS sessions come from `show session meter`. Per-zone and per-VSYS throughput come from the logical interface (`ifnet`) counters already returned by `show counter interface all`, tagged with the zone and VSYS learned from `show interface all`. Per-VSYS CPS and packet rate come from `show session info` scoped to each VSYS (the SNMP `panVsysTotalCps` equivalent); VSYS slots that `show session meter` lists but PAN-OS reports as not configured are skipped and probed again every `system_interval`. The XML API has no per-zone CPS equivalent to the SNMP zone CPS objects, so zone CPS remains SNMP-only. Global throughput uses only the MAC-level port counters (`port/rx-bytes` / `port/tx-bytes`) of physical Ethernet ports; the dataplane `ibytes` / `obytes` counters are a fallback only, because they miss hardware-offloaded flows. Only physical ports are summed, so aggregate `internal`, `vlan`, `loopback`, and `tunnel` counters are not double-counted. The repeated per-interface throughput and errors/discards panels cover the same interfaces as the SNMP dashboard: physical ports from the MAC-level port counters, and subinterfaces, tunnels, VLAN, loopback and aggregate interfaces from the logical (`ifnet`) counters. The dataplane `ibytes` / `obytes` of the same physical ports are stored as `dp_in_octets` / `dp_out_octets` (only when the port counters exist) and are used only for the offloaded-traffic estimate. The `ifnet` counters are maintained by the dataplane, so per-zone, per-VSYS and logical-interface throughput can under-report hardware-offloaded flows; PAN-OS exposes no MAC-level equivalent for logical interfaces.
 
 ### API Coverage and Deliberate Limits
 
@@ -825,6 +873,7 @@ The XML API can expose much more, but "everything available" is not a safe monit
 ## Security Notes
 
 - **InfluxDB** is published on `127.0.0.1:8086` only. Grafana and Telegraf reach it over the Compose network (`http://influxdb:8086`). To query it from another machine, prefer an SSH tunnel (`ssh -L 8086:127.0.0.1:8086 <user>@<docker-host>`). If it must listen on the network, change the `ports` entry in `docker-compose.yaml` to `"0.0.0.0:8086:8086"` (or a specific host IP) and restrict access with a host firewall or VPN.
+- **Image renderer** (optional, off by default): no published port, a token shared with Grafana through `.env`, and an image built locally with the Debian Chromium security updates applied on top of the pinned upstream release.
 - **Grafana** runs the pinned 13.2.2 release, with self sign-up, usage reporting, and update checks disabled. Keep port 3000 on a trusted administration network or behind a TLS reverse proxy.
 - **Secrets never reach a command line.** SNMP discovery credentials are piped to the discovery container as an `snmp.conf` on stdin; runtime SNMP secrets and API keys reach Telegraf through the mode-`0600` `telegraf/paloalto-api.env` file; API keys are sent in the `X-PAN-KEY` header.
 - `.env`, `firewalls.yml`, `.firewalls.generated.yml` (credentials redacted), and `telegraf/paloalto-api.env` are mode `0600` and ignored by Git. `telegraf.conf` is world-readable but contains only variable references.
@@ -839,7 +888,7 @@ This section is for installations still running v1.0.2 (tag `v1.0.2`, up to comm
 | Area | v1.0.2 | Now |
 | --- | --- | --- |
 | Palo Alto XML API | not available | optional, per firewall (`api_monitoring`) |
-| Telegraf image | Debian-based Telegraf 1.32 | Alpine-based Telegraf 1.40.1, same UID `999` |
+| Telegraf image | Debian-based Telegraf 1.32 | Alpine-based Telegraf 1.40.4, same UID `999` |
 | SNMP secrets | clear text in `firewalls.yml`, `.firewalls.generated.yml`, and `telegraf.conf` | `${VARIABLE}` references to `.env` supported; `telegraf.conf` holds only `$FIREWALL_SNMP_*` references; generated inventory is redacted |
 | `.env` | InfluxDB and Grafana only | also firewall secrets and API keys (optional) |
 | Grafana | 11.1.4 | 13.2.2 |
@@ -855,7 +904,7 @@ The upgrade keeps your inventory, history, and Grafana users. Plan a few minutes
 docker compose version    # must be v2.24.0 or later
 ```
 
-Older Compose plugins reject the optional `env_file` entry used by the Telegraf service; update the `docker-compose-plugin` package first. The host needs outbound HTTPS to pull `grafana/grafana:13.2.2`, `telegraf:1.40.1-alpine`, and `debian:bookworm-slim`.
+Older Compose plugins reject the optional `env_file` entry used by the Telegraf service; update the `docker-compose-plugin` package first. The host needs outbound HTTPS to pull `grafana/grafana:13.2.2`, `telegraf:1.40.4-alpine`, and `debian:bookworm-slim`.
 
 ### 2. Back Up
 
@@ -980,7 +1029,7 @@ During this run the generator:
 
 ```bash
 docker compose ps                                  # three services, influxdb and grafana "healthy"
-docker compose images                              # grafana 13.2.2, telegraf built from 1.40.1-alpine
+docker compose images                              # grafana 13.2.2, telegraf built from 1.40.4-alpine
 grep -c 'FIREWALL_SNMP_' telegraf/telegraf.conf    # > 0: SNMP secrets are referenced, not written
 ls -l telegraf/paloalto-api.env .firewalls.generated.yml   # both -rw-------
 tail -50 logs/telegraf/telegraf.log                # no SNMP timeouts or authentication errors
@@ -1057,6 +1106,37 @@ What changes on the next run:
 - For every firewall with `api_monitoring` enabled, it prints `API OK` or why the XML API cannot be reached (rejected key, untrusted TLS certificate, unreachable). This check never stops generation; set `API_CHECK=false` to skip it.
 - It restarts Telegraf at the end, so inventory changes take effect immediately. On v1.3.0 a rerun could leave Telegraf on the previous configuration until `docker compose restart telegraf`.
 - A Palo Alto firewall can now be declared API-only with `snmp: false` (see [API-Only Firewalls](#api-only-firewalls)). This is optional.
+
+## Upgrade from v1.6.0
+
+For installations made from the `v1.6.0` tag (Dec 2026). No inventory, secret format, or configuration change, and nothing changes until you opt in:
+
+```bash
+git pull --ff-only
+./generate.sh
+docker compose ps
+```
+
+What changes:
+
+- A Grafana image renderer is available as an option, to export panels and dashboards as images (see [Export Graphs as Images](#export-graphs-as-images)). It stays off unless you add `COMPOSE_FILE` and `GRAFANA_RENDERER_TOKEN` to `.env`.
+- `generate.sh` now builds every locally built image (`docker compose build`): Telegraf only, unless the renderer is enabled.
+
+## Upgrade from v1.5.0
+
+For installations made from the `v1.5.0` tag (Sep 2026). No inventory, secret format, or configuration change: pull the project files and regenerate, which rebuilds the Telegraf image on `telegraf:1.40.4-alpine` with the current Alpine security fixes and the updated API collector:
+
+```bash
+git pull --ff-only
+./generate.sh
+docker compose ps
+```
+
+What changes:
+
+- The Palo Alto SNMP dashboards gain a **CPS** tile in their header and a **Throughput averaged over** selector (5 minutes by default); throughput graphs no longer saw-tooth on a steady load.
+- The Palo Alto API dashboards gain **Throughput Received: Dataplane vs Offloaded**; it fills in after the first API polls following the rebuild.
+- `generate.sh` finds the Telegraf image for SNMP discovery whatever the project directory name, which matters for installs unpacked from the GitHub archive.
 
 ## Upgrade an Existing Installation
 

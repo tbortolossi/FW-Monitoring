@@ -12,6 +12,14 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
 
+  # Optional image renderer (renderer/Dockerfile): it bundles a Chromium that
+  # gets security fixes in nearly every release.
+  - package-ecosystem: docker
+    directory: /renderer
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

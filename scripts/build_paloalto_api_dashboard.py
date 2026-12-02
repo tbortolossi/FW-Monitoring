@@ -172,6 +172,96 @@ def override(name: str, **properties) -> dict:
     }
 
 
+def regex_override(pattern: str, **properties) -> dict:
+    item = override(pattern, **properties)
+    item["matcher"]["id"] = "byRegexp"
+    return item
+
+
+def right_axis(panel: dict, pattern: str, unit: str, *, percent: bool = False) -> dict:
+    """Plot the series matching ``pattern`` on a second Y axis on the right."""
+    properties = {"unit": unit, "custom__axisPlacement": "right", "custom__lineWidth": 2, "custom__fillOpacity": 0}
+    if percent:
+        properties.update(min=0, max=100)
+    panel["fieldConfig"]["overrides"].append(regex_override(pattern, **properties))
+    return panel
+
+
+def peak(panel_id: int, title: str, query: str, x: int, y: int, unit: str, *, levels: dict | None = None,
+         description: str = "", calc: str = "max", w: int = 3) -> dict:
+    """Tile reduced over the selected time range (peak by default).
+
+    A load test is read against the time range of the test: the tile shows
+    the maximum reached during the range, the figure a test report quotes.
+    """
+    panel = stat(panel_id, title, query, x, y, w, unit, 1 if unit == "percent" else None)
+    panel["options"]["reduceOptions"]["calcs"] = [calc]
+    panel["fieldConfig"]["defaults"]["thresholds"] = levels or thresholds(("text", None))
+    panel["fieldConfig"]["defaults"]["color"] = {"mode": "thresholds"}
+    panel["options"]["colorMode"] = "background" if levels else "none"
+    panel["description"] = description
+    return panel
+
+
+def xychart(panel_id: int, title: str, query: str, x: int, y: int, w: int, h: int, x_field: str,
+            series: list[tuple[str, str]], description: str = "", *, x_label: str | None = None) -> dict:
+    """Scatter plot of ``series`` (field, label) against ``x_field``.
+
+    ``x_field`` and ``series`` name the Flux columns; every column gets an
+    override that sets its display name, and the manual series mapping refers
+    to those display names because Grafana matches fields by display name
+    once overrides are applied (a matcher on the raw column name finds
+    nothing and the panel shows "No data").
+
+    ``pluginVersion`` is required: without it Grafana runs the pre-11.1
+    XY Chart migration, which expects the old string-based series format,
+    wraps the matcher objects into byName matchers and empties the panel.
+    """
+    x_label = x_label or x_field
+    return {
+        "datasource": DATASOURCE,
+        "fieldConfig": {
+            "defaults": {
+                "custom": {
+                    "show": "points",
+                    "pointSize": {"fixed": 5},
+                    "pointShape": "circle",
+                    "pointStrokeWidth": 1,
+                    "fillOpacity": 60,
+                    "axisPlacement": "auto",
+                    "axisLabel": "",
+                    "lineWidth": 1,
+                    "lineStyle": {"fill": "solid"},
+                    "hideFrom": {"legend": False, "tooltip": False, "viz": False},
+                },
+                "color": {"mode": "palette-classic"},
+            },
+            "overrides": [],
+        },
+        "gridPos": {"h": h, "w": w, "x": x, "y": y},
+        "id": panel_id,
+        "options": {
+            "mapping": "manual",
+            "series": [
+                {
+                    "frame": {"matcher": {"id": "byIndex", "options": 0}},
+                    "x": {"matcher": {"id": "byName", "options": x_label}},
+                    "y": {"matcher": {"id": "byName", "options": label}},
+                    "name": {"fixed": label},
+                }
+                for field, label in series
+            ],
+            "legend": {"calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": True},
+            "tooltip": {"mode": "single", "sort": "none"},
+        },
+        "pluginVersion": "11.1.0",
+        "targets": [target(query)],
+        "title": title,
+        "type": "xychart",
+        "description": description,
+    }
+
+
 def state_timeline(panel_id: int, title: str, query: str, y: int) -> dict:
     return {
         "datasource": DATASOURCE,
@@ -326,17 +416,24 @@ def kpi_panels(y: int) -> list[dict]:
     return [
         kpi(3001, "DP CPU (avg)", current_value("paloalto_api_dataplane_cpu", "cpu_pct", "DP CPU", ' and r.core == "average"'), 0, y, "percent",
             levels=LOAD_THRESHOLDS, description="Highest per-dataplane average across all cores. This is the value SNMP reports."),
-        kpi(3002, "Hottest DP Core", current_value("paloalto_api_dataplane_cpu", "/^cpu_(max_)?pct$/", "Hottest core", ' and r.core != "average"'), 3, y, "percent",
+        kpi(3009, "DP CPU (active cores)", current_value("paloalto_api_dataplane_cpu", "cpu_active_pct", "DP CPU (active cores)", ' and r.core == "average"'), 3, y, "percent",
+            levels=LOAD_THRESHOLDS, description=(
+                "Highest per-dataplane average over the cores that process packets. PAN-OS lists every core of a dataplane, "
+                "but only the pan task cores carry traffic (for example 80 of 128 on a PA-5580 dataplane); the others stay at 0% "
+                "and pull the all-core average (DP CPU avg, the SNMP value) far below the real load. Cores with no load at all "
+                "during the minute are excluded."
+            )),
+        kpi(3002, "Hottest DP Core", current_value("paloalto_api_dataplane_cpu", "/^cpu_(max_)?pct$/", "Hottest core", ' and r.core != "average"'), 6, y, "percent",
             levels=LOAD_THRESHOLDS, description=(
                 "Busiest individual dataplane core. Uses the per-core peak within each minute (cpu_max_pct) when the collector "
                 "provides it and falls back to the per-core one-minute average (cpu_pct): both fields are merged and the highest "
                 "value per minute wins. A high value with a lower average reveals imbalance or saturated cores hidden by the average."
             )),
-        kpi(3003, "MP CPU", current_value("paloalto_api_management", "mp_cpu_pct", "MP CPU"), 6, y, "percent", levels=LOAD_THRESHOLDS),
-        kpi(3004, "MP RAM", current_value("paloalto_api_management", "memory_used_pct", "MP RAM"), 9, y, "percent",
+        kpi(3003, "MP CPU", current_value("paloalto_api_management", "mp_cpu_pct", "MP CPU"), 9, y, "percent", levels=LOAD_THRESHOLDS, w=2),
+        kpi(3004, "MP RAM", current_value("paloalto_api_management", "memory_used_pct", "MP RAM"), 11, y, "percent", w=2,
             levels=thresholds(("green", None), ("#EAB839", 85), ("red", 95))),
-        kpi(3005, "Active Sessions", current_value("paloalto_api_sessions", "sessions_active", "Sessions"), 12, y, "short"),
-        kpi(3006, "Session Table", current_value("paloalto_api_sessions", "session_utilization_pct", "Session table"), 15, y, "percent",
+        kpi(3005, "Active Sessions", current_value("paloalto_api_sessions", "sessions_active", "Sessions"), 13, y, "short"),
+        kpi(3006, "Session Table", current_value("paloalto_api_sessions", "session_utilization_pct", "Session table"), 16, y, "percent", w=2,
             levels=thresholds(("green", None), ("#EAB839", 80), ("red", 90))),
         kpi(3007, "CPS", current_value("paloalto_api_sessions", "cps", "CPS"), 18, y, "cps"),
         kpi(3008, "Throughput (In + Out)", f'''
@@ -352,6 +449,62 @@ from(bucket: "firewalls")
   |> map(fn: (r) => ({{ _time: r._time, _field: "Throughput", _value: r._value * 8.0 }}))
 ''', 21, y, "bps", description="Sum of physical Ethernet In and Out rates from hardware octet counters, with a 30-minute sparkline."),
     ]
+
+
+# Share of the received traffic that bypasses the dataplane. The port counters
+# see every frame; the dataplane ibytes (dp_in_octets) miss hardware-offloaded
+# flows, so the difference estimates the offloaded traffic. Small platforms
+# refresh the port counters late and in bursts: a burst first reads as a
+# negative difference, then as an equal positive one in the next window, while
+# real offload stays positive. The estimate is therefore the smaller of the
+# current and previous window differences (delta - max(delta - previous, 0)),
+# over windows of at least 2 minutes and floored at 5% of the total, which
+# keeps a firewall without offload at zero.
+OFFLOAD_WINDOW = "2m"
+OFFLOAD_FLOOR = 0.05
+
+
+def offload_panel() -> dict:
+    panel = stacked(timeseries(3014, "Throughput Received: Dataplane vs Offloaded", f'''
+window = if int(v: v.windowPeriod) > int(v: {OFFLOAD_WINDOW}) then v.windowPeriod else {OFFLOAD_WINDOW}
+from(bucket: "firewalls")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "paloalto_api_interfaces" and r.hostname == "${{hostname}}" and {PHYSICAL} and (r._field == "in_octets" or r._field == "dp_in_octets"))
+  |> derivative(unit: 1s, nonNegative: true)
+  |> aggregateWindow(every: window, fn: mean, createEmpty: false)
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  |> filter(fn: (r) => exists r.in_octets and exists r.dp_in_octets)
+  |> group(columns: ["_time"])
+  |> reduce(identity: {{total: 0.0, dataplane: 0.0}}, fn: (r, accumulator) => ({{ total: accumulator.total + r.in_octets * 8.0, dataplane: accumulator.dataplane + r.dp_in_octets * 8.0 }}))
+  |> group()
+  |> sort(columns: ["_time"])
+  |> map(fn: (r) => ({{ r with delta: r.total - r.dataplane, _value: r.total - r.dataplane }}))
+  |> difference(columns: ["_value"], keepFirst: true)
+  |> map(fn: (r) => {{
+    offload = if exists r._value then r.delta - (if r._value > 0.0 then r._value else 0.0) else 0.0
+    return {{
+      _time: r._time,
+      "Dataplane": r.dataplane,
+      "Offloaded (estimate)": if offload > r.total * {OFFLOAD_FLOOR} then offload else 0.0,
+      "Total": r.total,
+    }}
+  }})
+''', 0, 35, 24, 9, "bps", (
+        "Traffic received on the physical Ethernet ports, split between what the dataplane counted (ibytes of show "
+        "counter interface all) and the rest, which is mostly hardware-offloaded flows. Offloaded = port counter "
+        "(port/rx-bytes) minus dataplane counter. It is an estimate: it also contains frames dropped before the "
+        "dataplane and framing overhead. Some platforms refresh the port counters late and in bursts, so it is averaged "
+        "over at least 2 minutes, only counted when the previous window shows it too, and set to 0 below 5% of the "
+        "total. The Total line is not stacked. "
+        "No data means the firewall does not return the MAC-level port counters."
+    )))
+    panel["fieldConfig"]["overrides"] = [
+        override("Total", custom__stacking={"mode": "none", "group": "A"}, custom__fillOpacity=0, custom__lineWidth=2,
+                 color={"mode": "fixed", "fixedColor": "text"}),
+        override("Dataplane", color={"mode": "fixed", "fixedColor": "blue"}),
+        override("Offloaded (estimate)", color={"mode": "fixed", "fixedColor": "orange"}),
+    ]
+    return panel
 
 
 def overview_panels() -> list[dict]:
@@ -384,15 +537,24 @@ join(tables: {{rate: rates, link: speed}}, on: ["interface"])
   |> sort(columns: ["peak_pct"], desc: true)
 ''', 14, 25, 10, 10, "Current link utilization of every physical port with a negotiated speed, busiest first. Calculated from hardware octet counters and the speed reported by show interface all.")
     gauge = {"type": "gauge", "mode": "basic", "valueDisplayMode": "text"}
+    # Explicit widths keep every column visible in the 10-unit-wide panel
+    # without a horizontal scrollbar; the organize step puts the interface
+    # name first and the load bars right next to it.
     interface_load["fieldConfig"]["overrides"] = [
-        override("interface", displayName="Interface"),
-        override("speed_bps", displayName="Speed", unit="bps"),
-        override("in_bps", displayName="In", unit="bps", decimals=1),
-        override("out_bps", displayName="Out", unit="bps", decimals=1),
-        override("in_pct", displayName="In %", unit="percent", decimals=1, min=0, max=100, custom__cellOptions=gauge, thresholds=LOAD_THRESHOLDS, color={"mode": "thresholds"}),
-        override("out_pct", displayName="Out %", unit="percent", decimals=1, min=0, max=100, custom__cellOptions=gauge, thresholds=LOAD_THRESHOLDS, color={"mode": "thresholds"}),
-        override("peak_pct", custom__hidden=True),
+        override("interface", displayName="Interface", custom__width=110),
+        override("speed_bps", displayName="Speed", unit="bps", decimals=0, custom__width=75),
+        override("in_bps", displayName="In", unit="bps", decimals=1, custom__width=85),
+        override("out_bps", displayName="Out", unit="bps", decimals=1, custom__width=85),
+        override("in_pct", displayName="In %", unit="percent", decimals=1, min=0, max=100, custom__cellOptions=gauge, custom__width=100, thresholds=LOAD_THRESHOLDS, color={"mode": "thresholds"}),
+        override("out_pct", displayName="Out %", unit="percent", decimals=1, min=0, max=100, custom__cellOptions=gauge, custom__width=100, thresholds=LOAD_THRESHOLDS, color={"mode": "thresholds"}),
     ]
+    interface_load["transformations"] = [{
+        "id": "organize",
+        "options": {
+            "excludeByName": {"peak_pct": True},
+            "indexByName": {"interface": 0, "in_pct": 1, "out_pct": 2, "in_bps": 3, "out_bps": 4, "speed_bps": 5},
+        },
+    }]
     return [
         guide_lines(percent_range(timeseries(2, "CPU MP / DP", '''
 management = from(bucket: "firewalls")
@@ -401,27 +563,29 @@ management = from(bucket: "firewalls")
   |> map(fn: (r) => ({ r with _field: "Management plane" }))
   |> group(columns: ["_field"])
   |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
-averages = from(bucket: "firewalls")
+dataplanes = from(bucket: "firewalls")
   |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
   |> filter(fn: (r) => r._measurement == "paloalto_api_dataplane_cpu" and r.hostname == "${hostname}" and r._field == "cpu_pct" and r.core == "average")
-  |> map(fn: (r) => ({ r with _field: r.dataplane + " average" }))
+  |> map(fn: (r) => ({ r with _field: r.dataplane }))
   |> group(columns: ["_field"])
   |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
-hottest = from(bucket: "firewalls")
-  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
-  |> filter(fn: (r) => r._measurement == "paloalto_api_dataplane_cpu" and r.hostname == "${hostname}" and r._field == "cpu_pct" and r.core != "average")
-  |> map(fn: (r) => ({ r with _field: r.dataplane + " hottest core" }))
+overall = dataplanes
+  |> group(columns: ["_time"])
+  |> reduce(identity: {total: 0.0, count: 0}, fn: (r, accumulator) => ({ total: accumulator.total + r._value, count: accumulator.count + 1 }))
+  |> filter(fn: (r) => r.count > 1)
+  |> map(fn: (r) => ({ _time: r._time, _field: "All dataplanes (average)", _value: r.total / float(v: r.count) }))
   |> group(columns: ["_field"])
-  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)
-peaks = from(bucket: "firewalls")
+  |> sort(columns: ["_time"])
+active = from(bucket: "firewalls")
   |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
-  |> filter(fn: (r) => r._measurement == "paloalto_api_dataplane_cpu" and r.hostname == "${hostname}" and r._field == "cpu_max_pct" and r.core != "average")
-  |> map(fn: (r) => ({ r with _field: r.dataplane + " hottest core (peak)", _value: float(v: r._value) }))
+  |> filter(fn: (r) => r._measurement == "paloalto_api_dataplane_cpu" and r.hostname == "${hostname}" and r._field == "cpu_active_pct" and r.core == "average")
+  |> group()
+  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
+  |> map(fn: (r) => ({ _time: r._time, _field: "Dataplanes (active cores)", _value: r._value }))
   |> group(columns: ["_field"])
-  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)
-union(tables: [management, averages, hottest, peaks])
+union(tables: [management, overall, active, dataplanes])
   |> keep(columns: ["_time", "_field", "_value"])
-''', 0, 8, 12, 10, "percent", "Management-plane CPU, the all-core average of every dataplane (equivalent to SNMP), the busiest core of every dataplane (one-minute average) and its peak within the minute. Dashed lines mark 70% and 90%. Per-core curves are in the repeated Dataplane rows."))),
+''', 0, 8, 12, 10, "percent", "Management-plane CPU, the average of all dataplanes (only when the firewall has more than one), the all-core average of each dataplane (equivalent to SNMP) and the average of the packet-processing cores of all dataplanes (active cores: cores at 0% for the whole minute are excluded, which is the real load when PAN-OS lists reserved cores). Dashed lines mark 70% and 90%. The Hottest DP Core tile and the Dataplanes row show per-core load and imbalance."))),
         guide_lines(percent_range(timeseries(3, "MP RAM Usage", '''
 from(bucket: "firewalls")
   |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
@@ -462,8 +626,9 @@ from(bucket: "firewalls")
   |> group(columns: ["_time", "_field"])
   |> sum()
   |> group(columns: ["_field"])
-''', 0, 25, 14, 10, "bps", "Total throughput calculated from PAN-OS hardware interface octet counters."),
+''', 0, 25, 14, 10, "bps", "Total throughput of the physical Ethernet ports, calculated from the MAC-level port octet counters of show counter interface all. These include hardware-offloaded flows, which the dataplane ibytes/obytes counters and the session throughput summary miss."),
         interface_load,
+        offload_panel(),
         guide_lines(percent_range(timeseries(3011, "Dataplane Resource Pressure", '''
 from(bucket: "firewalls")
   |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
@@ -472,7 +637,7 @@ from(bucket: "firewalls")
   |> group(columns: ["_field"])
   |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)
   |> keep(columns: ["_time", "_field", "_value"])
-''', 0, 35, 8, 8, "percent", "Worst dataplane for each resource-monitor resource: session table, packet buffers, packet descriptors and software tags. Buffer or descriptor pressure precedes packet drops."))),
+''', 0, 44, 8, 8, "percent", "Worst dataplane for each resource-monitor resource: session table, packet buffers, packet descriptors and software tags. Buffer or descriptor pressure precedes packet drops."))),
         guide_lines(percent_range(timeseries(3013, "Ingress Backlog by Dataplane", '''
 from(bucket: "firewalls")
   |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
@@ -481,7 +646,7 @@ from(bucket: "firewalls")
   |> group(columns: ["_field"])
   |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)
   |> keep(columns: ["_time", "_field", "_value"])
-''', 8, 35, 8, 8, "percent", "Packet-processing ingress queue usage per dataplane from show running resource-monitor ingress-backlogs. 0% means no backlog; a sustained backlog means the dataplane cannot keep up and precedes buffer exhaustion and drops. Dashed lines mark 50% and 80%.")),
+''', 8, 44, 8, 8, "percent", "Packet-processing ingress queue usage per dataplane from show running resource-monitor ingress-backlogs. 0% means no backlog; a sustained backlog means the dataplane cannot keep up and precedes buffer exhaustion and drops. Dashed lines mark 50% and 80%.")),
             thresholds(("green", None), ("#EAB839", 50), ("red", 80))),
         stacked(timeseries(3012, "Global Drop Rate by Category", '''
 from(bucket: "firewalls")
@@ -493,8 +658,173 @@ from(bucket: "firewalls")
   |> group(columns: ["_time", "_field"])
   |> sum()
   |> group(columns: ["_field"])
-''', 16, 35, 8, 8, "pps", "Packets dropped per second by the dataplane, stacked by PAN-OS counter category so the total drop rate is the top of the stack. Details are in the drop counter sections.")),
+''', 16, 44, 8, 8, "pps", "Packets dropped per second by the dataplane, stacked by PAN-OS counter category so the total drop rate is the top of the stack. Details are in the drop counter sections.")),
     ]
+
+
+# Load-test section: the figures a performance test report is built from
+# (throughput, connection rate, packet rate, sessions, dataplane CPU, buffer
+# pressure and drops) on one screen, so a ramp driven by a traffic generator can
+# be followed live and summarized over the time range of the test.
+
+def physical_rate(field: str, label: str, window: str = "v.windowPeriod") -> str:
+    """Sum of a hardware counter rate over every physical Ethernet port."""
+    return f'''
+from(bucket: "firewalls")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "paloalto_api_interfaces" and r.hostname == "${{hostname}}" and {PHYSICAL} and r._field == "{field}")
+  |> derivative(unit: 1s, nonNegative: true)
+  |> aggregateWindow(every: {window}, fn: mean, createEmpty: false)
+  |> group(columns: ["_time"])
+  |> sum()
+  |> group()
+  |> map(fn: (r) => ({{ _time: r._time, _field: "{label}", _value: r._value{" * 8.0" if field.endswith("_octets") else ""} }}))
+  |> group(columns: ["_field"])
+'''
+
+
+def dataplane_cpu(label: str, window: str = "v.windowPeriod", *, hottest: bool = False, active: bool = False) -> str:
+    """Average of the dataplane all-core (or active-core) averages, or the hottest core of any dataplane."""
+    if hottest:
+        selector = 'r._field =~ /^cpu_(max_)?pct$/ and r.core != "average"'
+        fn = "max"
+    elif active:
+        selector = 'r._field == "cpu_active_pct" and r.core == "average"'
+        fn = "mean"
+    else:
+        selector = 'r._field == "cpu_pct" and r.core == "average"'
+        fn = "mean"
+    return f'''
+from(bucket: "firewalls")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "paloalto_api_dataplane_cpu" and r.hostname == "${{hostname}}" and {selector})
+  |> map(fn: (r) => ({{ r with _value: float(v: r._value) }}))
+  |> group()
+  |> aggregateWindow(every: {window}, fn: {fn}, createEmpty: false)
+  |> map(fn: (r) => ({{ _time: r._time, _field: "{label}", _value: r._value }}))
+  |> group(columns: ["_field"])
+'''
+
+
+def session_series(field: str, label: str, fn: str = "mean") -> str:
+    return f'''
+from(bucket: "firewalls")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "paloalto_api_sessions" and r.hostname == "${{hostname}}" and r._field == "{field}")
+  |> map(fn: (r) => ({{ r with _value: float(v: r._value) }}))
+  |> group()
+  |> aggregateWindow(every: v.windowPeriod, fn: {fn}, createEmpty: false)
+  |> map(fn: (r) => ({{ _time: r._time, _field: "{label}", _value: r._value }}))
+  |> group(columns: ["_field"])
+'''
+
+
+def named(query: str, name: str) -> str:
+    """Bind a query to a Flux variable so several can be combined with union."""
+    return f"{name} = " + query.strip() + "\n"
+
+
+def load_test_row() -> dict:
+    received = physical_rate("in_octets", "Received")
+    sent = physical_rate("out_octets", "Sent")
+    packets = physical_rate("in_packets", "Packets/s received")
+    drops_in_range = '''
+from(bucket: "firewalls")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "paloalto_api_counters" and r.hostname == "${hostname}" and r._field == "value" and r.severity == "drop")
+  |> difference(nonNegative: true)
+  |> group()
+  |> sum()
+  |> map(fn: (r) => ({ _time: now(), _field: "Drops", _value: r._value }))
+'''
+    tiles = [
+        peak(3601, "Peak Throughput Received", received, 0, 0, "bps",
+             description="Highest total receive rate of the physical Ethernet ports during the selected range. For traffic that transits the firewall this is the offered load, the throughput figure of a test report."),
+        peak(3602, "Peak Throughput Sent", sent, 3, 0, "bps",
+             description="Highest total transmit rate of the physical Ethernet ports during the selected range. Lower than the received peak when the firewall drops traffic."),
+        peak(3603, "Peak Packets/s", session_series("packet_rate_pps", "Packets/s"), 6, 0, "pps",
+             description="Highest dataplane packet rate reported by show session info during the selected range."),
+        peak(3604, "Peak CPS", session_series("cps", "CPS"), 9, 0, "cps",
+             description="Highest new-connection rate during the selected range."),
+        peak(3605, "Peak Sessions", session_series("sessions_active", "Sessions", "max"), 12, 0, "short",
+             description="Highest number of active sessions during the selected range."),
+        peak(3606, "Peak DP Core", dataplane_cpu("Hottest core", hottest=True), 15, 0, "percent", levels=LOAD_THRESHOLDS,
+             description="Busiest dataplane core during the selected range (one-minute peak when PAN-OS provides it). 100% on the packet-processing cores is the ceiling of the platform: throughput stops growing there."),
+        peak(3607, "Peak Packet Buffer", '''
+from(bucket: "firewalls")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "paloalto_api_dataplane_resources" and r.hostname == "${hostname}" and r._field == "utilization_pct" and r.resource =~ /^packet_buffer/)
+  |> group()
+  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)
+  |> map(fn: (r) => ({ _time: r._time, _field: "Packet buffer", _value: r._value }))
+''', 18, 0, "percent", levels=LOAD_THRESHOLDS,
+             description="Highest packet-buffer utilization of any dataplane during the selected range. Buffers fill before the dataplane starts dropping packets."),
+        peak(3608, "Drops in Range", drops_in_range, 21, 0, "short", levels=thresholds(("green", None), ("red", 1)), calc="lastNotNull",
+             description="Packets dropped by the dataplane during the selected range: sum of the increase of every severity=drop global counter. A clean test run shows 0."),
+    ]
+    ramp = timeseries(3611, "Throughput vs Dataplane CPU", (
+        named(received, "received") + named(sent, "sent")
+        + named(dataplane_cpu("DP CPU (average)"), "cpu") + named(dataplane_cpu("DP CPU (active cores)", active=True), "active")
+        + named(dataplane_cpu("Hottest DP core", hottest=True), "hottest")
+        + '''union(tables: [received, sent, cpu, active, hottest])
+  |> keep(columns: ["_time", "_field", "_value"])'''
+    ), 0, 4, 24, 10, "bps", (
+        "The load ramp: throughput of the physical ports (left axis) against dataplane CPU (right axis). "
+        "CPU that climbs faster than throughput, or throughput that flattens while CPU keeps rising, shows where the platform saturates. "
+        "DP CPU (active cores) leaves out the cores PAN-OS lists but does not use for packet processing: it is the load that reaches 100% at saturation. "
+        "The dataplane CPU is the one-minute resource-monitor average, so it lags the 20-second throughput by up to a minute."
+    ))
+    right_axis(ramp, "/CPU|core/", "percent", percent=True)
+    curve = xychart(3612, "CPU vs Throughput", (
+        named(physical_rate("in_octets", "throughput_bps", "1m"), "throughput")
+        + named(dataplane_cpu("dp_cpu_pct", "1m"), "cpu") + named(dataplane_cpu("active_core_pct", "1m", active=True), "active")
+        + named(dataplane_cpu("hottest_core_pct", "1m", hottest=True), "hottest")
+        + '''union(tables: [throughput, cpu, active, hottest])
+  |> group()
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  |> filter(fn: (r) => exists r.throughput_bps and exists r.dp_cpu_pct)
+  |> keep(columns: ["_time", "throughput_bps", "dp_cpu_pct", "active_core_pct", "hottest_core_pct"])
+  |> sort(columns: ["_time"])'''
+    ), 0, 14, 12, 10, "throughput_bps", [("dp_cpu_pct", "DP CPU (average)"), ("active_core_pct", "DP CPU (active cores)"), ("hottest_core_pct", "Hottest DP core")],
+        "Dataplane CPU as a function of the received throughput, one point per minute of the selected range: the CPU-versus-throughput curve of a performance test report. Points that pile up at 100% CPU mark the maximum throughput of the platform for this traffic mix.",
+        x_label="Throughput received")
+    curve["fieldConfig"]["overrides"] = [
+        override("throughput_bps", displayName="Throughput received", unit="bps"),
+        override("dp_cpu_pct", displayName="DP CPU (average)", unit="percent", min=0, max=100),
+        override("active_core_pct", displayName="DP CPU (active cores)", unit="percent", min=0, max=100),
+        override("hottest_core_pct", displayName="Hottest DP core", unit="percent", min=0, max=100),
+    ]
+    rates = timeseries(3613, "Packet Rate and Connection Rate", (
+        named(session_series("packet_rate_pps", "Packets/s"), "packets") + named(session_series("cps", "New sessions/s"), "cps")
+        + '''union(tables: [packets, cps])
+  |> keep(columns: ["_time", "_field", "_value"])'''
+    ), 12, 14, 12, 10, "pps", "Dataplane packet rate (left axis) and new connections per second (right axis) from show session info. Connection rate is the limiting figure for small-transaction traffic mixes.")
+    right_axis(rates, "/sessions/", "cps")
+    sessions = timeseries(3614, "Sessions and Session Table", (
+        named(session_series("sessions_active", "Active"), "active") + named(session_series("sessions_tcp", "TCP"), "tcp")
+        + named(session_series("sessions_udp", "UDP"), "udp") + named(session_series("session_utilization_pct", "Session table used"), "table")
+        + '''union(tables: [active, tcp, udp, table])
+  |> keep(columns: ["_time", "_field", "_value"])'''
+    ), 0, 24, 12, 9, "short", "Active sessions by protocol (left axis) and session table utilization (right axis).")
+    right_axis(sessions, "/table/", "percent", percent=True)
+    drops = timeseries(3615, "Drops and Interface Errors", (
+        '''drops = from(bucket: "firewalls")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "paloalto_api_counters" and r.hostname == "${hostname}" and r._field == "value" and r.severity == "drop")
+  |> derivative(unit: 1s, nonNegative: true)
+  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
+  |> group(columns: ["_time"])
+  |> sum()
+  |> group()
+  |> map(fn: (r) => ({ _time: r._time, _field: "Dataplane drops/s", _value: r._value }))
+  |> group(columns: ["_field"])
+'''
+        + named(physical_rate("in_errors", "Ingress errors/s"), "in_errors") + named(physical_rate("in_discards", "Ingress discards/s"), "in_discards")
+        + named(physical_rate("out_errors", "Egress errors/s"), "out_errors")
+        + '''union(tables: [drops, in_errors, in_discards, out_errors])
+  |> keep(columns: ["_time", "_field", "_value"])'''
+    ), 12, 24, 12, 9, "pps", "Total dataplane drop rate (severity=drop global counters) and hardware errors and discards of the physical ports. Any sustained value during a ramp means the offered load exceeds what the platform forwards cleanly.")
+    return row(9013, "Load Test", 0, [*tiles, ramp, curve, rates, sessions, drops])
 
 
 HA_LINK_FIELDS = "/^(ha1_status|ha2_status|link_monitoring|path_monitoring|state_reason|state_duration|local_priority|peer_priority|preemptive)$/"
@@ -572,7 +902,7 @@ from(bucket: "firewalls")
   |> group(columns: ["_field"])
   |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
   |> keep(columns: ["_time", "_field", "_value"])
-''', 0, 0, 12, 7, "bps", "Repeated for every active physical Ethernet port (hardware ibytes/obytes) and every logical interface with counters: subinterfaces, tunnels, VLAN, loopback and aggregate interfaces (ifnet counters of show counter interface all)."), "interface", max_per_row=2),
+''', 0, 0, 12, 7, "bps", "Repeated for every active physical Ethernet port (MAC-level port rx-bytes/tx-bytes, including offloaded flows) and every logical interface with counters: subinterfaces, tunnels, VLAN, loopback and aggregate interfaces (ifnet counters of show counter interface all)."), "interface", max_per_row=2),
         ]),
         row(9008, "API Interface Details", 0, [
             timeseries(9, "Packets per Second by Interface", '''
@@ -624,8 +954,10 @@ def zone_rows() -> list[dict]:
   |> group(columns: ["_field"])
 '''
     return [
-        row(9009, "VSYS ${vsys}", 0, [
-            timeseries(3101, "VSYS Sessions", '''
+        # Panels repeat per VSYS instead of the row, like the Dataplanes row:
+        # cloned rows get a different title font and side-by-side VSYS compare better.
+        row(9009, "VSYS", 0, [
+            repeated_panel(timeseries(3101, "VSYS Sessions - ${vsys}", '''
 from(bucket: "firewalls")
   |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
   |> filter(fn: (r) => r._measurement == "paloalto_api_vsys" and r.hostname == "${hostname}" and r.vsys == "${vsys}" and r._field =~ /^sessions_(active|max)$/)
@@ -633,8 +965,8 @@ from(bucket: "firewalls")
   |> group(columns: ["_field"])
   |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
   |> keep(columns: ["_time", "_field", "_value"])
-''', 0, 0, 12, 8, "short", "Sessions per VSYS summed across dataplanes from show session meter. The limit appears when a VSYS session resource limit is configured."),
-            timeseries(3103, "VSYS CPS", '''
+''', 0, 0, 24, 8, "short", "Sessions per VSYS summed across dataplanes from show session meter. The limit appears when a VSYS session resource limit is configured."), "vsys", max_per_row=4),
+            repeated_panel(timeseries(3103, "VSYS CPS - ${vsys}", '''
 from(bucket: "firewalls")
   |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
   |> filter(fn: (r) => r._measurement == "paloalto_api_vsys" and r.hostname == "${hostname}" and r.vsys == "${vsys}" and r._field =~ /^(cps|packet_rate_pps)$/)
@@ -642,13 +974,13 @@ from(bucket: "firewalls")
   |> group(columns: ["_field"])
   |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
   |> keep(columns: ["_time", "_field", "_value"])
-''', 12, 0, 12, 8, "short", "New sessions per second and packet rate of this VSYS from show session info scoped to the VSYS (SNMP panVsysTotalCps equivalent). PAN-OS exposes no per-zone CPS through the XML API."),
-            timeseries(3102, "VSYS Throughput by Zone", f'''
+''', 0, 8, 24, 8, "short", "New sessions per second and packet rate of this VSYS from show session info scoped to the VSYS (SNMP panVsysTotalCps equivalent). PAN-OS exposes no per-zone CPS through the XML API."), "vsys", max_per_row=4),
+            repeated_panel(timeseries(3102, "VSYS Throughput by Zone - ${vsys}", f'''
 from(bucket: "firewalls")
   |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
   |> filter(fn: (r) => {logical} and r.vsys == "${{vsys}}" and exists r.zone and r._field =~ /^(in|out)_octets$/)
-{zone_throughput}''', 0, 8, 24, 8, "bps", "Logical interface octet counters of this VSYS summed by zone. In is traffic received from the zone."),
-        ], repeat="vsys"),
+{zone_throughput}''', 0, 16, 24, 8, "bps", "Logical interface octet counters of this VSYS summed by zone. In is traffic received from the zone."), "vsys", max_per_row=2),
+        ]),
         row(9010, "Zones, Logical Interfaces and Drop Reasons", 0, [
             timeseries(3111, "Throughput by Zone", f'''
 from(bucket: "firewalls")
@@ -691,26 +1023,14 @@ from(bucket: "firewalls")
 
 
 def dataplane_row() -> dict:
-    return row(9002, "Dataplane ${dataplane}", 0, [
-        guide_lines(percent_range(timeseries(12, "CPU per Core - ${dataplane}", '''
-from(bucket: "firewalls")
-  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
-  |> filter(fn: (r) => r._measurement == "paloalto_api_dataplane_cpu" and r.hostname == "${hostname}" and r.dataplane == "${dataplane}" and r.core != "average" and r._field == "cpu_pct")
-  |> map(fn: (r) => ({ r with _field: "Core " + r.core }))
-  |> group(columns: ["_field"])
-  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
-  |> keep(columns: ["_time", "_field", "_value"])
-''', 0, 0, 12, 10, "percent", "One repeated row is created for every dataplane returned by PAN-OS."))),
-        percent_range(timeseries(13, "Resource Utilization - ${dataplane}", '''
-from(bucket: "firewalls")
-  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
-  |> filter(fn: (r) => r._measurement == "paloalto_api_dataplane_resources" and r.hostname == "${hostname}" and r.dataplane == "${dataplane}" and r._field == "utilization_pct")
-  |> map(fn: (r) => ({ r with _field: r.resource }))
-  |> group(columns: ["_field"])
-  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
-  |> keep(columns: ["_time", "_field", "_value"])
-''', 12, 0, 12, 10, "percent", "Session, packet-buffer, packet-descriptor and software-tag pressure reported by resource-monitor.")),
-        guide_lines(percent_range(timeseries(3201, "CPU Summary - ${dataplane}", '''
+    """One row for every dataplane, with panels repeated side by side.
+
+    Panels repeat horizontally instead of repeating the whole row: Grafana
+    renders the titles of cloned rows in a different font, and side-by-side
+    dataplanes are easier to compare.
+    """
+    return row(9002, "Dataplanes", 0, [
+        repeated_panel(guide_lines(percent_range(timeseries(3201, "CPU Summary - ${dataplane}", '''
 cores = from(bucket: "firewalls")
   |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
   |> filter(fn: (r) => r._measurement == "paloalto_api_dataplane_cpu" and r.hostname == "${hostname}" and r.dataplane == "${dataplane}" and r._field == "cpu_pct")
@@ -737,8 +1057,8 @@ peak = from(bucket: "firewalls")
   |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)
 union(tables: [average, active, hottest, peak])
   |> keep(columns: ["_time", "_field", "_value"])
-''', 0, 10, 12, 12, "percent", "The all-core average matches SNMP. Cores reporting 0% (not used for packet processing) are excluded from the active-core average, which shows the real load of the packet-processing cores. Hottest core is the busiest one-minute average; the peak series is the highest per-core value sampled within each minute."))),
-        status_history(3202, "Core Load Map - ${dataplane}", '''
+''', 0, 0, 24, 9, "percent", "The all-core average matches SNMP. Cores reporting 0% (not used for packet processing) are excluded from the active-core average, which shows the real load of the packet-processing cores. Hottest core is the busiest one-minute average; the peak series is the highest per-core value sampled within each minute."))), "dataplane", max_per_row=4),
+        repeated_panel(status_history(3202, "Core Load Map - ${dataplane}", '''
 from(bucket: "firewalls")
   |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
   |> filter(fn: (r) => r._measurement == "paloalto_api_dataplane_cpu" and r.hostname == "${hostname}" and r.dataplane == "${dataplane}" and r.core != "average" and r._field == "cpu_pct")
@@ -746,8 +1066,26 @@ from(bucket: "firewalls")
   |> group(columns: ["_field"])
   |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
   |> keep(columns: ["_time", "_field", "_value"])
-''', 12, 10, 12, 12, "One line per core colored by load, readable even on 64+ core dataplanes."),
-    ], repeat="dataplane")
+''', 0, 9, 24, 10, "One line per core colored by load, readable even on 64+ core dataplanes."), "dataplane", max_per_row=2),
+        repeated_panel(guide_lines(percent_range(timeseries(12, "CPU per Core - ${dataplane}", '''
+from(bucket: "firewalls")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "paloalto_api_dataplane_cpu" and r.hostname == "${hostname}" and r.dataplane == "${dataplane}" and r.core != "average" and r._field == "cpu_pct")
+  |> map(fn: (r) => ({ r with _field: "Core " + r.core }))
+  |> group(columns: ["_field"])
+  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
+  |> keep(columns: ["_time", "_field", "_value"])
+''', 0, 19, 24, 10, "percent", "One panel is created for every dataplane returned by PAN-OS."))), "dataplane", max_per_row=2),
+        repeated_panel(percent_range(timeseries(13, "Resource Utilization - ${dataplane}", '''
+from(bucket: "firewalls")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "paloalto_api_dataplane_resources" and r.hostname == "${hostname}" and r.dataplane == "${dataplane}" and r._field == "utilization_pct")
+  |> map(fn: (r) => ({ r with _field: r.resource }))
+  |> group(columns: ["_field"])
+  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
+  |> keep(columns: ["_time", "_field", "_value"])
+''', 0, 29, 24, 9, "percent", "Session, packet-buffer, packet-descriptor and software-tag pressure reported by resource-monitor.")), "dataplane", max_per_row=4),
+    ])
 
 
 def session_row() -> dict:
@@ -1327,6 +1665,7 @@ def shared_body(*, sensors: bool, raid: bool) -> list[dict]:
     and in the Chassis Slot Inventory row on the chassis dashboard.
     """
     return [
+        load_test_row(),
         ha_row(),
         *interface_rows(),
         *zone_rows(),
@@ -1458,10 +1797,10 @@ schema.tagValues(bucket: "firewalls", tag: "hostname", predicate: (r) => r._meas
         description=(
             "Palo Alto performance monitoring through the PAN-OS XML API with SNMP-dashboard parity, "
             "current-load tiles, hottest-core and link-utilization views, per-VSYS sessions, per-zone throughput, "
-            "per-dataplane drill-down and API-only resource metrics."
+            "per-dataplane drill-down, a load-test section for capacity ramps and API-only resource metrics."
         ),
         tags=["paloalto", "xml-api", "firewall", "performance"],
-        version=5,
+        version=6,
         panels=add_sources(add_imports(stack_rows(panels))),
         hostname_query=hostname_query,
     )
@@ -1503,7 +1842,7 @@ from(bucket: "firewalls")
             "plus chassis slot inventory, live slot state and power when supported."
         ),
         tags=["paloalto", "xml-api", "chassis", "performance"],
-        version=3,
+        version=4,
         panels=add_sources(add_imports(stack_rows(panels))),
         hostname_query=hostname_query,
     )

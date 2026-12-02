@@ -8,9 +8,9 @@ This project should provide an easy-to-install Docker Compose stack for basic Pa
 
 The core use case is helping users understand what a firewall is actually doing with minimal setup. Prioritize CPU, RAM, sessions, CPS, disk where useful, interface status, and interface throughput over deep feature-specific monitoring.
 
-Throughput must be calculated from cumulative interface octet counters. The standard Palo Alto and Fortinet dashboards use `ifHCInOctets` / `ifHCOutOctets`. The Palo Alto API dashboard is intentionally API-only and uses the hardware `ibytes` / `obytes` counters from `show counter interface all`. Do not use dataplane, NPU, session, or feature throughput summaries, which can be incomplete when traffic is offloaded or bypasses their counter path.
+Throughput must be calculated from cumulative interface octet counters. The standard Palo Alto and Fortinet dashboards use `ifHCInOctets` / `ifHCOutOctets`. The Palo Alto API dashboard is intentionally API-only and uses the MAC-level `port/rx-bytes` / `port/tx-bytes` counters of physical ports from `show counter interface all` (falling back to `ibytes` / `obytes` only when the `port` block is absent): `ibytes` / `obytes` are dataplane counters that miss hardware-offloaded flows. The API collector also stores `ibytes` / `obytes` as `dp_in_octets` / `dp_out_octets` next to the port counters, only for the offloaded-traffic estimate (port minus dataplane) of the API dashboards. Do not use dataplane, NPU, session, or feature throughput summaries, which can be incomplete when traffic is offloaded or bypasses their counter path.
 
-For CPU views, the standard SNMP dashboards should show both the global CPU and every per-processor/dataplane CPU exposed by the vendor MIB (`pan_hr_processors` for Palo Alto and `fortinet_processors` for Fortinet). The Palo Alto API dashboard must remain API-only and show management-plane CPU plus every dataplane/core returned by `resource-monitor`. The overview is useful for quick reading; per-CPU lines reveal imbalance and saturated dataplanes.
+For CPU views, the standard SNMP dashboards should show both the global CPU and every per-processor/dataplane CPU exposed by the vendor MIB (`pan_hr_processors` for Palo Alto and `fortinet_processors` for Fortinet). The Palo Alto API dashboard must remain API-only and show management-plane CPU plus every dataplane/core returned by `resource-monitor`. Its all-core dataplane average matches SNMP but includes cores that PAN-OS lists without using them for packet processing (always 0%); `cpu_active_pct` excludes them and is shown next to it. The overview is useful for quick reading; per-CPU lines reveal imbalance and saturated dataplanes.
 
 The expected user journey is:
 
@@ -24,19 +24,20 @@ Keep changes aligned with that goal: simple install, clear configuration, reliab
 ## Repository Shape
 
 - `docker-compose.yaml`: InfluxDB (published on `127.0.0.1:8086` only), custom Telegraf image, and Grafana (pinned 13.2.2, rationale in the file) services, with healthchecks.
+- `docker-compose.renderer.yaml`: optional Grafana image renderer overlay, enabled only through `COMPOSE_FILE` in `.env` (a Compose profile would not do: required variables are interpolated even for inactive profiles). It adds the `renderer` service (built from `renderer/Dockerfile`: pinned upstream release plus `apt-get upgrade`, because the upstream image lags Chromium security fixes; no published port; `AUTH_TOKEN`) and the `GF_RENDERING_*` settings of Grafana; `GRAFANA_RENDERER_TOKEN` is required on both sides. Keep `docker-compose.yaml` working on its own.
 - `firewalls.yml`: user-facing inventory for Palo Alto and Fortinet devices; `firewalls_example.yml` is the committed sample.
 - `.firewalls.generated.yml`: generated inventory enriched from `firewalls.yml`; credentials redacted, mode `0600`, ignored by Git and safe to recreate.
-- `generate.py`: main Python generator. It checks Docker, resolves `${VARIABLE}` references, runs SNMP discovery, enriches inventory, prepares MIBs, writes the API runtime files, renders `telegraf/telegraf.conf`, builds Telegraf, and starts the stack.
+- `generate.py`: main Python generator. It checks Docker, resolves `${VARIABLE}` references, runs SNMP discovery, enriches inventory, prepares MIBs, writes the API runtime files, renders `telegraf/telegraf.conf`, builds the local images (Telegraf, plus the optional image renderer), and starts the stack.
 - `generate.sh`: optional convenience wrapper that creates a local `.venv`, installs `requirements.txt`, and executes `generate.py`. Under `sudo` it only prepares the host (installs Docker on Debian/Ubuntu, adds `$SUDO_USER` to the `docker` group) and stops, so project files never become root-owned; as a normal user it refuses root-owned project files and restarts itself through `sg docker` when the user is in the group but the session is not. Its functions are sourced by `tests/test_generate_wrapper.py`; keep `main` behind the `BASH_SOURCE` guard.
 - `paloalto_api_key.py`: PAN-OS API key helper; stores the key in `.env` (default `--storage env`) and writes an `${PALOALTO_API_KEY_<HOSTNAME>}` reference into `firewalls.yml`.
 - `telegraf/header.tmpl`: common Telegraf agent (20 s interval) and InfluxDB output config.
 - `telegraf/inputs_paloalto.tmpl`, `telegraf/inputs_fortinet.tmpl`: plain Jinja2 SNMP input templates (two instances per firewall, see below).
 - `telegraf/inputs_paloalto_api.tmpl`: `inputs.execd` block for the API collector.
 - `telegraf/paloalto_api_collector.py`: standard-library PAN-OS XML API collector (line protocol on stdout).
-- `telegraf/Dockerfile`: custom Alpine Telegraf 1.40.1 image with Net-SNMP, standard and vendor MIBs, and the collector; keeps UID `999`.
+- `telegraf/Dockerfile`: custom Alpine Telegraf 1.40.4 image with Net-SNMP, standard and vendor MIBs, and the collector; keeps UID `999`.
 - `telegraf/mibs/`: bundled vendor MIBs.
 - `grafana/provisioning/`: Grafana datasources and dashboards.
-- `scripts/build_paloalto_api_dashboard.py`: generates `Palo_API_Dashboard.json` and `Palo_API_Chassis_Dashboard.json`. Never hand-edit those two JSON files; edit the script and regenerate (CI checks for drift).
+- `scripts/build_paloalto_api_dashboard.py`: generates `Palo_API_Dashboard.json` and `Palo_API_Chassis_Dashboard.json`. Never hand-edit those two JSON files; edit the script and regenerate (CI checks for drift). Its panel factories (`timeseries`, `peak`, `xychart`, `right_axis`, ...) were also used to build the collapsed **Load Test** row of the three SNMP dashboards; keep the five sections structurally aligned (`test_every_dashboard_has_a_load_test_section`).
 - `tests/`: unittest suite (branch coverage floor in `.coveragerc`).
 - `docs/adr/`: architecture decision records.
 

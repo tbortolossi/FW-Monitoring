@@ -513,6 +513,16 @@ def parse_dataplane_resources(result: ET.Element) -> list[tuple[dict, dict]]:
         summary = {}
         if averages:
             summary["cpu_pct"] = sum(averages) / len(averages)
+            # PAN-OS lists every core of the dataplane, but only the pan task
+            # cores process packets (80 of 128 on a PA-5580 DP); the others stay
+            # at exactly 0% and halve the all-core average that SNMP reports.
+            active = [
+                fields["cpu_pct"]
+                for fields in cores
+                if "cpu_pct" in fields and fields.get("cpu_max_pct", fields["cpu_pct"]) > 0
+            ]
+            summary["cpu_active_pct"] = sum(active) / len(active) if active else 0.0
+            summary["active_cores"] = len(active)
         if maxima:
             summary["cpu_max_pct"] = max(maxima)
         points[(dataplane, "average")] = ({"dataplane": dataplane, "core": "average"}, summary)
@@ -614,6 +624,24 @@ def parse_interface_counters(result: ET.Element) -> list[tuple[dict, dict]]:
             value = _number(entry.findtext(f"port/{source}"))
             if value is not None:
                 fields[destination] = value
+        # ibytes/obytes and ipackets/opackets are maintained by the dataplane and
+        # miss hardware-offloaded flows; the MAC-level port counters see every
+        # frame on the wire, like SNMP ifHCInOctets. Prefer them when present.
+        # The dataplane octets are kept as dp_*_octets only next to a port
+        # counter, so the dashboard can estimate the offloaded share as
+        # port minus dataplane without mistaking the fallback for zero offload.
+        for direction, octets, packets in (("rx", "in_octets", "in_packets"), ("tx", "out_octets", "out_packets")):
+            value = _number(entry.findtext(f"port/{direction}-bytes"))
+            if value is not None:
+                if octets in fields:
+                    fields[f"dp_{octets}"] = fields[octets]
+                fields[octets] = value
+            frames = [
+                _number(entry.findtext(f"port/{direction}-{kind}"))
+                for kind in ("unicast", "multicast", "broadcast")
+            ]
+            if all(frame is not None for frame in frames):
+                fields[packets] = sum(frames)
         if fields:
             points.append(({"interface": interface}, fields))
     return points

@@ -41,7 +41,7 @@ class PaloAltoApiDashboardTests(unittest.TestCase):
             "Interfaces",
             "API Interface Details",
             "Interface Errors / Discards",
-            "Dataplane ${dataplane}",
+            "Dataplanes",
             "API Session Details",
             "Data Plane Pressure and Key Drops",
             "Advanced Resource Troubleshooting - Management Plane",
@@ -49,7 +49,33 @@ class PaloAltoApiDashboardTests(unittest.TestCase):
         }
         self.assertTrue(expected.issubset(rows))
         self.assertTrue(all(rows[title]["collapsed"] for title in expected))
-        self.assertEqual(rows["Dataplane ${dataplane}"]["repeat"], "dataplane")
+        self.assertNotIn("repeat", rows["Dataplanes"])
+        for panel in rows["Dataplanes"]["panels"]:
+            self.assertEqual(panel["repeat"], "dataplane")
+            self.assertEqual(panel["repeatDirection"], "h")
+            self.assertEqual(panel["gridPos"]["w"], 24)
+
+    def test_offload_estimate_compares_port_and_dataplane_counters(self):
+        for dashboard in (self.dashboard, self.chassis_dashboard):
+            panel = next(
+                panel for panel in dashboard["panels"]
+                if panel["title"] == "Throughput Received: Dataplane vs Offloaded"
+            )
+            query = panel["targets"][0]["query"]
+            # Both counters of the same physical ports, and only ports that
+            # report both, so a missing port block never reads as zero offload.
+            self.assertIn('r._field == "dp_in_octets"', query)
+            self.assertIn("exists r.in_octets and exists r.dp_in_octets", query)
+            # Burst-refreshed port counters are smoothed over at least 2 minutes
+            # and small differences are floored to zero.
+            self.assertIn("int(v: v.windowPeriod) > int(v: 2m)", query)
+            self.assertIn("r.total * 0.05", query)
+            # A late port-counter refresh reads negative then positive; the
+            # smaller of two consecutive windows drops it, steady offload stays.
+            self.assertIn('difference(columns: ["_value"], keepFirst: true)', query)
+            self.assertEqual(panel["fieldConfig"]["defaults"]["custom"]["stacking"]["mode"], "normal")
+            total = next(item for item in panel["fieldConfig"]["overrides"] if item["matcher"]["options"] == "Total")
+            self.assertIn({"id": "custom.stacking", "value": {"mode": "none", "group": "A"}}, total["properties"])
 
     def test_active_physical_interfaces_get_repeated_api_panels(self):
         rows = {
@@ -92,10 +118,10 @@ class PaloAltoApiDashboardTests(unittest.TestCase):
             "Logging and Management Health",
             "Interfaces",
             "Interface Errors / Discards",
-            "VSYS ${vsys}",
+            "VSYS",
             "Data Plane Pressure and Key Drops",
             "Filtered Global Drop Counters",
-            "Dataplane ${dataplane}",
+            "Dataplanes",
             "API Session Details",
             "Zones, Logical Interfaces and Drop Reasons",
             "Advanced Resource Troubleshooting - Management Plane",
@@ -107,16 +133,78 @@ class PaloAltoApiDashboardTests(unittest.TestCase):
                           "Hottest DP Core", "Interface Load (last 5 minutes)"):
                 self.assertIn(title, titles)
             rows = {panel["title"]: panel for panel in dashboard["panels"] if panel["type"] == "row"}
-            self.assertEqual(rows["VSYS ${vsys}"]["repeat"], "vsys")
-            vsys_titles = [panel["title"] for panel in rows["VSYS ${vsys}"]["panels"]]
-            self.assertEqual(vsys_titles, ["VSYS Sessions", "VSYS CPS", "VSYS Throughput by Zone"])
-            cps = rows["VSYS ${vsys}"]["panels"][1]["targets"][0]["query"]
+            self.assertNotIn("repeat", rows["VSYS"])
+            vsys_titles = [panel["title"] for panel in rows["VSYS"]["panels"]]
+            self.assertEqual(vsys_titles, ["VSYS Sessions - ${vsys}", "VSYS CPS - ${vsys}", "VSYS Throughput by Zone - ${vsys}"])
+            for panel in rows["VSYS"]["panels"]:
+                self.assertEqual((panel["repeat"], panel["repeatDirection"], panel["gridPos"]["w"]), ("vsys", "h", 24))
+            self.assertFalse([panel for panel in dashboard["panels"] if panel["type"] == "row" and "repeat" in panel])
+            cps = rows["VSYS"]["panels"][1]["targets"][0]["query"]
             self.assertIn('r._measurement == "paloalto_api_vsys"', cps)
             self.assertIn("cps|packet_rate_pps", cps)
             drop_titles = [panel["title"] for panel in rows["Data Plane Pressure and Key Drops"]["panels"]]
             self.assertIn("Scan / Packet-Based Drops", drop_titles)
             names = {item["name"] for item in dashboard["templating"]["list"]}
             self.assertTrue({"interface", "dataplane", "vsys"}.issubset(names))
+
+    def test_load_test_row_summarizes_a_capacity_ramp(self):
+        """The first collapsed section holds the figures of a performance test report."""
+        for dashboard in (self.dashboard, self.chassis_dashboard):
+            rows = [panel for panel in dashboard["panels"] if panel["type"] == "row"]
+            titles = [panel["title"] for panel in rows]
+            # First shared section; the chassis dashboard keeps its slot rows first.
+            self.assertEqual(titles.index("Load Test") + 1, titles.index("HA Role Changes"))
+            load_test = rows[titles.index("Load Test")]
+            panels = {panel["title"]: panel for panel in load_test["panels"]}
+            tiles = ["Peak Throughput Received", "Peak Throughput Sent", "Peak Packets/s", "Peak CPS", "Peak Sessions",
+                     "Peak DP Core", "Peak Packet Buffer", "Drops in Range"]
+            for title in tiles:
+                self.assertEqual(panels[title]["type"], "stat", title)
+                self.assertEqual(panels[title]["gridPos"]["w"], 3, title)
+                self.assertIn("v.timeRangeStart", panels[title]["targets"][0]["query"], title)
+            self.assertEqual([panels[t]["options"]["reduceOptions"]["calcs"] for t in tiles[:7]], [["max"]] * 7)
+            self.assertEqual(panels["Drops in Range"]["options"]["reduceOptions"]["calcs"], ["lastNotNull"])
+            self.assertIn('r.severity == "drop"', panels["Drops in Range"]["targets"][0]["query"])
+            self.assertIn("difference(nonNegative: true)", panels["Drops in Range"]["targets"][0]["query"])
+            self.assertIn("r.resource =~ /^packet_buffer/", panels["Peak Packet Buffer"]["targets"][0]["query"])
+            ramp = panels["Throughput vs Dataplane CPU"]
+            self.assertEqual(ramp["fieldConfig"]["defaults"]["unit"], "bps")
+            axis = ramp["fieldConfig"]["overrides"][0]
+            self.assertEqual(axis["matcher"], {"id": "byRegexp", "options": "/CPU|core/"})
+            properties = {item["id"]: item["value"] for item in axis["properties"]}
+            self.assertEqual((properties["unit"], properties["custom.axisPlacement"], properties["max"]), ("percent", "right", 100))
+            for label in ("Received", "Sent", "DP CPU (average)", "DP CPU (active cores)", "Hottest DP core"):
+                self.assertIn(f'_field: "{label}"', ramp["targets"][0]["query"])
+            curve = panels["CPU vs Throughput"]
+            self.assertEqual(curve["type"], "xychart")
+            self.assertEqual(curve["options"]["mapping"], "manual")
+            # Matchers name the display names set by the overrides: Grafana
+            # matches fields by display name, so the raw column names find nothing.
+            cpu_series = ["DP CPU (average)", "DP CPU (active cores)", "Hottest DP core"]
+            self.assertEqual([s["x"]["matcher"]["options"] for s in curve["options"]["series"]], ["Throughput received"] * 3)
+            self.assertEqual([s["y"]["matcher"]["options"] for s in curve["options"]["series"]], cpu_series)
+            self.assertEqual([s["name"]["fixed"] for s in curve["options"]["series"]], cpu_series)
+            self.assertIn("aggregateWindow(every: 1m", curve["targets"][0]["query"])
+            self.assertIn('pivot(rowKey: ["_time"], columnKey: ["_field"]', curve["targets"][0]["query"])
+            for title in ("Packet Rate and Connection Rate", "Sessions and Session Table", "Drops and Interface Errors"):
+                self.assertEqual(panels[title]["type"], "timeseries", title)
+            self.assertTrue(load_test["collapsed"])
+
+    def test_kpi_strip_shows_all_core_and_active_core_dataplane_cpu(self):
+        for dashboard in (self.dashboard, self.chassis_dashboard):
+            strip = sorted(
+                (panel for panel in dashboard["panels"] if panel["type"] == "stat" and panel["gridPos"]["y"] == 4),
+                key=lambda panel: panel["gridPos"]["x"],
+            )
+            self.assertEqual([panel["title"] for panel in strip[:3]], ["DP CPU (avg)", "DP CPU (active cores)", "Hottest DP Core"])
+            # The tiles fill the 24-column row edge to edge without gaps.
+            edges = [(panel["gridPos"]["x"], panel["gridPos"]["x"] + panel["gridPos"]["w"]) for panel in strip]
+            self.assertEqual(edges[0][0], 0)
+            self.assertEqual(edges[-1][1], 24)
+            self.assertTrue(all(end == start for (_, end), (start, _) in zip(edges, edges[1:])))
+            query = strip[1]["targets"][0]["query"]
+            self.assertIn('r._field == "cpu_active_pct"', query)
+            self.assertIn('r.core == "average"', query)
 
     def test_panel_ids_are_unique_and_rows_are_ordered(self):
         for dashboard in (self.dashboard, self.chassis_dashboard):
@@ -131,12 +219,27 @@ class PaloAltoApiDashboardTests(unittest.TestCase):
             self.assertEqual(row_positions, sorted(row_positions))
             self.assertEqual(len(row_positions), len(set(row_positions)))
 
-    def test_cpu_overview_exposes_hottest_core(self):
-        panel = next(panel for panel in self.dashboard["panels"] if panel.get("title") == "CPU MP / DP")
-        query = panel["targets"][0]["query"]
-        self.assertIn('r.core == "average"', query)
-        self.assertIn('r.core != "average"', query)
-        self.assertIn("fn: max", query)
+    def test_cpu_overview_shows_dataplane_averages_only(self):
+        for dashboard, title in ((self.dashboard, "CPU MP / DP"), (self.chassis_dashboard, "CPU MP / DP by Slot")):
+            query = self._panel(dashboard, title)["targets"][0]["query"]
+            self.assertIn('r._field == "mp_cpu_pct"', query)
+            self.assertIn('r.core == "average"', query)
+            self.assertIn("All dataplanes (average)", query)
+            self.assertIn("r.count > 1", query)
+            self.assertNotIn('r.core != "average"', query)
+            self.assertNotIn("cpu_max_pct", query)
+
+    def test_interface_load_table_fits_without_scrolling(self):
+        panel = self._panel(self.dashboard, "Interface Load (last 5 minutes)")
+        order = panel["transformations"][0]["options"]["indexByName"]
+        self.assertEqual(sorted(order, key=order.get), ["interface", "in_pct", "out_pct", "in_bps", "out_bps", "speed_bps"])
+        widths = {
+            item["matcher"]["options"]: prop["value"]
+            for item in panel["fieldConfig"]["overrides"]
+            for prop in item["properties"]
+            if prop["id"] == "custom.width"
+        }
+        self.assertEqual(set(widths), set(order))
 
     @staticmethod
     def _all_panels(dashboard):
@@ -154,12 +257,10 @@ class PaloAltoApiDashboardTests(unittest.TestCase):
             tile = self._panel(dashboard, "Hottest DP Core")["targets"][0]["query"]
             self.assertIn("r._field =~ /^cpu_(max_)?pct$/", tile)
             self.assertIn("fn: max", tile)
-            cpu_title = "CPU MP / DP" if dashboard is self.dashboard else "CPU MP / DP by Slot"
-            for title in (cpu_title, "CPU Summary - ${dataplane}"):
-                query = self._panel(dashboard, title)["targets"][0]["query"]
-                self.assertIn('r._field == "cpu_max_pct"', query)
-                self.assertIn("(peak)", query)
-                self.assertIn('r._field == "cpu_pct"', query)
+            query = self._panel(dashboard, "CPU Summary - ${dataplane}")["targets"][0]["query"]
+            self.assertIn('r._field == "cpu_max_pct"', query)
+            self.assertIn("(peak)", query)
+            self.assertIn('r._field == "cpu_pct"', query)
 
     def test_overview_shows_ingress_backlog(self):
         for dashboard in (self.dashboard, self.chassis_dashboard):
@@ -327,7 +428,7 @@ class PaloAltoApiDashboardTests(unittest.TestCase):
         self.assertIn("Chassis Power", rows)
         self.assertIn("Thermal, Fans and Power Sensors", rows)
         self.assertIn("Filtered Global Drop Counters", rows)
-        self.assertEqual(rows["Dataplane ${dataplane}"]["repeat"], "dataplane")
+        self.assertIn("Dataplanes", rows)
         serialized = json.dumps(self.chassis_dashboard)
         self.assertIn("paloalto_api_chassis_inventory", serialized)
         self.assertIn("paloalto_api_chassis_status", serialized)

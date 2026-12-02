@@ -224,6 +224,75 @@
         "x": 3,
         "y": 4
       },
+      "id": 13009,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "query": "from(bucket: \"firewalls\")\n  |> range(start: -30m)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r._field == \"cpu_active_pct\" and r.core == \"average\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> aggregateWindow(every: 1m, fn: max, createEmpty: false)\n  |> group(columns: [\"_time\"])\n  |> max()\n  |> group()\n  |> sort(columns: [\"_time\"])\n  |> map(fn: (r) => ({ _time: r._time, _field: \"DP CPU (active cores)\", _value: float(v: r._value) }))",
+          "refId": "A"
+        }
+      ],
+      "title": "DP CPU (active cores)",
+      "type": "stat",
+      "description": "Highest per-dataplane average over the cores that process packets. PAN-OS lists every core of a dataplane, but only the pan task cores carry traffic (for example 80 of 128 on a PA-5580 dataplane); the others stay at 0% and pull the all-core average (DP CPU avg, the SNMP value) far below the real load. Cores with no load at all during the minute are excluded.\n\nSource: `show running resource-monitor minute last 1` via the PAN-OS XML API, polled every 1 min by default."
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P951FEA4DE68E13C5"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {},
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "#EAB839",
+                "value": 70
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 6,
+        "y": 4
+      },
       "id": 13002,
       "options": {
         "colorMode": "background",
@@ -289,8 +358,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 3,
-        "x": 6,
+        "w": 2,
+        "x": 9,
         "y": 4
       },
       "id": 13003,
@@ -358,8 +427,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 3,
-        "x": 9,
+        "w": 2,
+        "x": 11,
         "y": 4
       },
       "id": 13004,
@@ -419,7 +488,7 @@
       "gridPos": {
         "h": 4,
         "w": 3,
-        "x": 12,
+        "x": 13,
         "y": 4
       },
       "id": 13005,
@@ -487,8 +556,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 3,
-        "x": 15,
+        "w": 2,
+        "x": 16,
         "y": 4
       },
       "id": 13006,
@@ -711,13 +780,13 @@
             "type": "influxdb",
             "uid": "P951FEA4DE68E13C5"
           },
-          "query": "management = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_management\" and r.hostname == \"${hostname}\" and r._field == \"mp_cpu_pct\")\n  |> map(fn: (r) => ({ r with _field: \"Management plane\" }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\naverages = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r._field == \"cpu_pct\" and r.core == \"average\")\n  |> map(fn: (r) => ({ r with _field: r.dataplane + \" average\" }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\nhottest = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r._field == \"cpu_pct\" and r.core != \"average\")\n  |> map(fn: (r) => ({ r with _field: r.dataplane + \" hottest core\" }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\npeaks = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r._field == \"cpu_max_pct\" and r.core != \"average\")\n  |> map(fn: (r) => ({ r with _field: r.dataplane + \" hottest core (peak)\", _value: float(v: r._value) }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\nunion(tables: [management, averages, hottest, peaks])\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
+          "query": "management = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_management\" and r.hostname == \"${hostname}\" and r._field == \"mp_cpu_pct\")\n  |> map(fn: (r) => ({ r with _field: \"Management plane\" }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\ndataplanes = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r._field == \"cpu_pct\" and r.core == \"average\")\n  |> map(fn: (r) => ({ r with _field: r.dataplane }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\noverall = dataplanes\n  |> group(columns: [\"_time\"])\n  |> reduce(identity: {total: 0.0, count: 0}, fn: (r, accumulator) => ({ total: accumulator.total + r._value, count: accumulator.count + 1 }))\n  |> filter(fn: (r) => r.count > 1)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"All dataplanes (average)\", _value: r.total / float(v: r.count) }))\n  |> group(columns: [\"_field\"])\n  |> sort(columns: [\"_time\"])\nactive = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r._field == \"cpu_active_pct\" and r.core == \"average\")\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Dataplanes (active cores)\", _value: r._value }))\n  |> group(columns: [\"_field\"])\nunion(tables: [management, overall, active, dataplanes])\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
           "refId": "A"
         }
       ],
       "title": "CPU MP / DP by Slot",
       "type": "timeseries",
-      "description": "Management-plane CPU, the all-core average of every dataplane (equivalent to SNMP), the busiest core of every dataplane (one-minute average) and its peak within the minute. Dashed lines mark 70% and 90%. Per-core curves are in the repeated Dataplane rows.\n\nSources via the PAN-OS XML API, polled by default:\n\n- `show system resources` every 1 min\n- `show running resource-monitor minute last 1` every 1 min"
+      "description": "Management-plane CPU, the average of all dataplanes (only when the firewall has more than one), the all-core average of each dataplane (equivalent to SNMP) and the average of the packet-processing cores of all dataplanes (active cores: cores at 0% for the whole minute are excluded, which is the real load when PAN-OS lists reserved cores). Dashed lines mark 70% and 90%. The Hottest DP Core tile and the Dataplanes row show per-core load and imbalance.\n\nSources via the PAN-OS XML API, polled by default:\n\n- `show system resources` every 1 min\n- `show running resource-monitor minute last 1` every 1 min"
     },
     {
       "datasource": {
@@ -1041,7 +1110,7 @@
       ],
       "title": "Throughput Global Interfaces",
       "type": "timeseries",
-      "description": "Total throughput calculated from PAN-OS hardware interface octet counters.\n\nSource: `show counter interface all` via the PAN-OS XML API, polled every 20 s by default."
+      "description": "Total throughput of the physical Ethernet ports, calculated from the MAC-level port octet counters of show counter interface all. These include hardware-offloaded flows, which the dataplane ibytes/obytes counters and the session throughput summary miss.\n\nSource: `show counter interface all` via the PAN-OS XML API, polled every 20 s by default."
     },
     {
       "datasource": {
@@ -1067,6 +1136,10 @@
               {
                 "id": "displayName",
                 "value": "Interface"
+              },
+              {
+                "id": "custom.width",
+                "value": 110
               }
             ]
           },
@@ -1083,6 +1156,14 @@
               {
                 "id": "unit",
                 "value": "bps"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 75
               }
             ]
           },
@@ -1103,6 +1184,10 @@
               {
                 "id": "decimals",
                 "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 85
               }
             ]
           },
@@ -1123,6 +1208,10 @@
               {
                 "id": "decimals",
                 "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 85
               }
             ]
           },
@@ -1159,6 +1248,10 @@
                   "mode": "basic",
                   "valueDisplayMode": "text"
                 }
+              },
+              {
+                "id": "custom.width",
+                "value": 100
               },
               {
                 "id": "thresholds",
@@ -1223,6 +1316,10 @@
                 }
               },
               {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
                 "id": "thresholds",
                 "value": {
                   "mode": "absolute",
@@ -1247,18 +1344,6 @@
                 "value": {
                   "mode": "thresholds"
                 }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "peak_pct"
-            },
-            "properties": [
-              {
-                "id": "custom.hidden",
-                "value": true
               }
             ]
           }
@@ -1290,7 +1375,146 @@
       ],
       "title": "Interface Load (last 5 minutes)",
       "type": "table",
-      "description": "Current link utilization of every physical port with a negotiated speed, busiest first. Calculated from hardware octet counters and the speed reported by show interface all.\n\nSources via the PAN-OS XML API, polled by default:\n\n- `show counter interface all` every 20 s\n- `show interface all` every 1 min"
+      "description": "Current link utilization of every physical port with a negotiated speed, busiest first. Calculated from hardware octet counters and the speed reported by show interface all.\n\nSources via the PAN-OS XML API, polled by default:\n\n- `show counter interface all` every 20 s\n- `show interface all` every 1 min",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "peak_pct": true
+            },
+            "indexByName": {
+              "interface": 0,
+              "in_pct": 1,
+              "out_pct": 2,
+              "in_bps": 3,
+              "out_bps": 4,
+              "speed_bps": 5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P951FEA4DE68E13C5"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 25,
+            "spanNulls": false,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Total"
+            },
+            "properties": [
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Dataplane"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Offloaded (estimate)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 44
+      },
+      "id": 13014,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "query": "window = if int(v: v.windowPeriod) > int(v: 2m) then v.windowPeriod else 2m\nfrom(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_interfaces\" and r.hostname == \"${hostname}\" and exists r.interface and r.interface =~ /(?i)^ethernet/ and r.interface !~ /\\./ and (r._field == \"in_octets\" or r._field == \"dp_in_octets\"))\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: window, fn: mean, createEmpty: false)\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.in_octets and exists r.dp_in_octets)\n  |> group(columns: [\"_time\"])\n  |> reduce(identity: {total: 0.0, dataplane: 0.0}, fn: (r, accumulator) => ({ total: accumulator.total + r.in_octets * 8.0, dataplane: accumulator.dataplane + r.dp_in_octets * 8.0 }))\n  |> group()\n  |> sort(columns: [\"_time\"])\n  |> map(fn: (r) => ({ r with delta: r.total - r.dataplane, _value: r.total - r.dataplane }))\n  |> difference(columns: [\"_value\"], keepFirst: true)\n  |> map(fn: (r) => {\n    offload = if exists r._value then r.delta - (if r._value > 0.0 then r._value else 0.0) else 0.0\n    return {\n      _time: r._time,\n      \"Dataplane\": r.dataplane,\n      \"Offloaded (estimate)\": if offload > r.total * 0.05 then offload else 0.0,\n      \"Total\": r.total,\n    }\n  })",
+          "refId": "A"
+        }
+      ],
+      "title": "Throughput Received: Dataplane vs Offloaded",
+      "type": "timeseries",
+      "description": "Traffic received on the physical Ethernet ports, split between what the dataplane counted (ibytes of show counter interface all) and the rest, which is mostly hardware-offloaded flows. Offloaded = port counter (port/rx-bytes) minus dataplane counter. It is an estimate: it also contains frames dropped before the dataplane and framing overhead. Some platforms refresh the port counters late and in bursts, so it is averaged over at least 2 minutes, only counted when the previous window shows it too, and set to 0 below 5% of the total. The Total line is not stacked. No data means the firewall does not return the MAC-level port counters.\n\nSource: `show counter interface all` via the PAN-OS XML API, polled every 20 s by default."
     },
     {
       "datasource": {
@@ -1337,7 +1561,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 44
+        "y": 53
       },
       "id": 13011,
       "options": {
@@ -1415,7 +1639,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 44
+        "y": 53
       },
       "id": 13013,
       "options": {
@@ -1475,7 +1699,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 44
+        "y": 53
       },
       "id": 13012,
       "options": {
@@ -1988,7 +2212,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 52
+        "y": 61
       },
       "id": 9201,
       "panels": [
@@ -2012,7 +2236,7 @@
             "h": 11,
             "w": 12,
             "x": 0,
-            "y": 53
+            "y": 62
           },
           "id": 2010,
           "options": {
@@ -2056,7 +2280,7 @@
             "h": 11,
             "w": 12,
             "x": 12,
-            "y": 53
+            "y": 62
           },
           "id": 2024,
           "options": {
@@ -2163,7 +2387,7 @@
             "h": 6,
             "w": 24,
             "x": 0,
-            "y": 64
+            "y": 73
           },
           "id": 2040,
           "options": {
@@ -2197,7 +2421,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 53
+        "y": 62
       },
       "id": 9202,
       "panels": [
@@ -2224,7 +2448,7 @@
             "h": 10,
             "w": 14,
             "x": 0,
-            "y": 54
+            "y": 63
           },
           "id": 2011,
           "options": {
@@ -2277,7 +2501,7 @@
             "h": 10,
             "w": 10,
             "x": 14,
-            "y": 54
+            "y": 63
           },
           "id": 2012,
           "options": {
@@ -2324,7 +2548,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 64
+            "y": 73
           },
           "id": 2025,
           "options": {
@@ -2367,7 +2591,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 54
+        "y": 63
       },
       "id": 9204,
       "panels": [
@@ -2394,7 +2618,7 @@
             "h": 10,
             "w": 12,
             "x": 0,
-            "y": 55
+            "y": 64
           },
           "id": 2015,
           "options": {
@@ -2450,7 +2674,7 @@
             "h": 10,
             "w": 12,
             "x": 12,
-            "y": 55
+            "y": 64
           },
           "id": 2016,
           "options": {
@@ -2506,7 +2730,7 @@
             "h": 10,
             "w": 12,
             "x": 0,
-            "y": 65
+            "y": 74
           },
           "id": 2017,
           "options": {
@@ -2559,7 +2783,7 @@
             "h": 10,
             "w": 12,
             "x": 12,
-            "y": 65
+            "y": 74
           },
           "id": 2018,
           "options": {
@@ -2593,7 +2817,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 55
+        "y": 64
       },
       "id": 9205,
       "panels": [
@@ -2620,7 +2844,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 56
+            "y": 65
           },
           "id": 2019,
           "options": {
@@ -2663,7 +2887,1066 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 56
+        "y": 65
+      },
+      "id": 19013,
+      "panels": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bps",
+              "custom": {},
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 3,
+            "x": 0,
+            "y": 66
+          },
+          "id": 13601,
+          "options": {
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "max"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value",
+            "wideLayout": true
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "influxdb",
+                "uid": "P951FEA4DE68E13C5"
+              },
+              "query": "from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_interfaces\" and r.hostname == \"${hostname}\" and exists r.interface and r.interface =~ /(?i)^ethernet/ and r.interface !~ /\\./ and r._field == \"in_octets\")\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> group(columns: [\"_time\"])\n  |> sum()\n  |> group()\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Received\", _value: r._value * 8.0 }))\n  |> group(columns: [\"_field\"])",
+              "refId": "A"
+            }
+          ],
+          "title": "Peak Throughput Received",
+          "type": "stat",
+          "description": "Highest total receive rate of the physical Ethernet ports during the selected range. For traffic that transits the firewall this is the offered load, the throughput figure of a test report.\n\nSource: `show counter interface all` via the PAN-OS XML API, polled every 20 s by default."
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bps",
+              "custom": {},
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 3,
+            "x": 3,
+            "y": 66
+          },
+          "id": 13602,
+          "options": {
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "max"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value",
+            "wideLayout": true
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "influxdb",
+                "uid": "P951FEA4DE68E13C5"
+              },
+              "query": "from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_interfaces\" and r.hostname == \"${hostname}\" and exists r.interface and r.interface =~ /(?i)^ethernet/ and r.interface !~ /\\./ and r._field == \"out_octets\")\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> group(columns: [\"_time\"])\n  |> sum()\n  |> group()\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Sent\", _value: r._value * 8.0 }))\n  |> group(columns: [\"_field\"])",
+              "refId": "A"
+            }
+          ],
+          "title": "Peak Throughput Sent",
+          "type": "stat",
+          "description": "Highest total transmit rate of the physical Ethernet ports during the selected range. Lower than the received peak when the firewall drops traffic.\n\nSource: `show counter interface all` via the PAN-OS XML API, polled every 20 s by default."
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "pps",
+              "custom": {},
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 3,
+            "x": 6,
+            "y": 66
+          },
+          "id": 13603,
+          "options": {
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "max"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value",
+            "wideLayout": true
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "influxdb",
+                "uid": "P951FEA4DE68E13C5"
+              },
+              "query": "from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_sessions\" and r.hostname == \"${hostname}\" and r._field == \"packet_rate_pps\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Packets/s\", _value: r._value }))\n  |> group(columns: [\"_field\"])",
+              "refId": "A"
+            }
+          ],
+          "title": "Peak Packets/s",
+          "type": "stat",
+          "description": "Highest dataplane packet rate reported by show session info during the selected range.\n\nSource: `show session info` via the PAN-OS XML API, polled every 20 s by default."
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "cps",
+              "custom": {},
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 3,
+            "x": 9,
+            "y": 66
+          },
+          "id": 13604,
+          "options": {
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "max"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value",
+            "wideLayout": true
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "influxdb",
+                "uid": "P951FEA4DE68E13C5"
+              },
+              "query": "from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_sessions\" and r.hostname == \"${hostname}\" and r._field == \"cps\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"CPS\", _value: r._value }))\n  |> group(columns: [\"_field\"])",
+              "refId": "A"
+            }
+          ],
+          "title": "Peak CPS",
+          "type": "stat",
+          "description": "Highest new-connection rate during the selected range.\n\nSource: `show session info` via the PAN-OS XML API, polled every 20 s by default."
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {},
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 3,
+            "x": 12,
+            "y": 66
+          },
+          "id": 13605,
+          "options": {
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "max"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value",
+            "wideLayout": true
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "influxdb",
+                "uid": "P951FEA4DE68E13C5"
+              },
+              "query": "from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_sessions\" and r.hostname == \"${hostname}\" and r._field == \"sessions_active\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Sessions\", _value: r._value }))\n  |> group(columns: [\"_field\"])",
+              "refId": "A"
+            }
+          ],
+          "title": "Peak Sessions",
+          "type": "stat",
+          "description": "Highest number of active sessions during the selected range.\n\nSource: `show session info` via the PAN-OS XML API, polled every 20 s by default."
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "custom": {},
+              "decimals": 1,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "#EAB839",
+                    "value": 70
+                  },
+                  {
+                    "color": "red",
+                    "value": 90
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 3,
+            "x": 15,
+            "y": 66
+          },
+          "id": 13606,
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "max"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value",
+            "wideLayout": true
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "influxdb",
+                "uid": "P951FEA4DE68E13C5"
+              },
+              "query": "from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r._field =~ /^cpu_(max_)?pct$/ and r.core != \"average\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Hottest core\", _value: r._value }))\n  |> group(columns: [\"_field\"])",
+              "refId": "A"
+            }
+          ],
+          "title": "Peak DP Core",
+          "type": "stat",
+          "description": "Busiest dataplane core during the selected range (one-minute peak when PAN-OS provides it). 100% on the packet-processing cores is the ceiling of the platform: throughput stops growing there.\n\nSource: `show running resource-monitor minute last 1` via the PAN-OS XML API, polled every 1 min by default."
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "custom": {},
+              "decimals": 1,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "#EAB839",
+                    "value": 70
+                  },
+                  {
+                    "color": "red",
+                    "value": 90
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 3,
+            "x": 18,
+            "y": 66
+          },
+          "id": 13607,
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "max"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value",
+            "wideLayout": true
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "influxdb",
+                "uid": "P951FEA4DE68E13C5"
+              },
+              "query": "from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_resources\" and r.hostname == \"${hostname}\" and r._field == \"utilization_pct\" and r.resource =~ /^packet_buffer/)\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Packet buffer\", _value: r._value }))",
+              "refId": "A"
+            }
+          ],
+          "title": "Peak Packet Buffer",
+          "type": "stat",
+          "description": "Highest packet-buffer utilization of any dataplane during the selected range. Buffers fill before the dataplane starts dropping packets.\n\nSource: `show running resource-monitor minute last 1` via the PAN-OS XML API, polled every 1 min by default."
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {},
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 3,
+            "x": 21,
+            "y": 66
+          },
+          "id": 13608,
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value",
+            "wideLayout": true
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "influxdb",
+                "uid": "P951FEA4DE68E13C5"
+              },
+              "query": "from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_counters\" and r.hostname == \"${hostname}\" and r._field == \"value\" and r.severity == \"drop\")\n  |> difference(nonNegative: true)\n  |> group()\n  |> sum()\n  |> map(fn: (r) => ({ _time: now(), _field: \"Drops\", _value: r._value }))",
+              "refId": "A"
+            }
+          ],
+          "title": "Drops in Range",
+          "type": "stat",
+          "description": "Packets dropped by the dataplane during the selected range: sum of the increase of every severity=drop global counter. A clean test run shows 0.\n\nSources via the PAN-OS XML API, polled by default:\n\n- `show counter global filter severity drop` every 1 min\n- `show counter global filter aspect dos` every 1 min"
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bps",
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "spanNulls": false,
+                "showPoints": "never"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/CPU|core/"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "percent"
+                  },
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  },
+                  {
+                    "id": "custom.lineWidth",
+                    "value": 2
+                  },
+                  {
+                    "id": "custom.fillOpacity",
+                    "value": 0
+                  },
+                  {
+                    "id": "min",
+                    "value": 0
+                  },
+                  {
+                    "id": "max",
+                    "value": 100
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 10,
+            "w": 24,
+            "x": 0,
+            "y": 70
+          },
+          "id": 13611,
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull",
+                "mean",
+                "max"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "influxdb",
+                "uid": "P951FEA4DE68E13C5"
+              },
+              "query": "received = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_interfaces\" and r.hostname == \"${hostname}\" and exists r.interface and r.interface =~ /(?i)^ethernet/ and r.interface !~ /\\./ and r._field == \"in_octets\")\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> group(columns: [\"_time\"])\n  |> sum()\n  |> group()\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Received\", _value: r._value * 8.0 }))\n  |> group(columns: [\"_field\"])\nsent = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_interfaces\" and r.hostname == \"${hostname}\" and exists r.interface and r.interface =~ /(?i)^ethernet/ and r.interface !~ /\\./ and r._field == \"out_octets\")\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> group(columns: [\"_time\"])\n  |> sum()\n  |> group()\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Sent\", _value: r._value * 8.0 }))\n  |> group(columns: [\"_field\"])\ncpu = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r._field == \"cpu_pct\" and r.core == \"average\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"DP CPU (average)\", _value: r._value }))\n  |> group(columns: [\"_field\"])\nactive = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r._field == \"cpu_active_pct\" and r.core == \"average\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"DP CPU (active cores)\", _value: r._value }))\n  |> group(columns: [\"_field\"])\nhottest = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r._field =~ /^cpu_(max_)?pct$/ and r.core != \"average\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Hottest DP core\", _value: r._value }))\n  |> group(columns: [\"_field\"])\nunion(tables: [received, sent, cpu, active, hottest])\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
+              "refId": "A"
+            }
+          ],
+          "title": "Throughput vs Dataplane CPU",
+          "type": "timeseries",
+          "description": "The load ramp: throughput of the physical ports (left axis) against dataplane CPU (right axis). CPU that climbs faster than throughput, or throughput that flattens while CPU keeps rising, shows where the platform saturates. DP CPU (active cores) leaves out the cores PAN-OS lists but does not use for packet processing: it is the load that reaches 100% at saturation. The dataplane CPU is the one-minute resource-monitor average, so it lags the 20-second throughput by up to a minute.\n\nSources via the PAN-OS XML API, polled by default:\n\n- `show counter interface all` every 20 s\n- `show running resource-monitor minute last 1` every 1 min"
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "show": "points",
+                "pointSize": {
+                  "fixed": 5
+                },
+                "pointShape": "circle",
+                "pointStrokeWidth": 1,
+                "fillOpacity": 60,
+                "axisPlacement": "auto",
+                "axisLabel": "",
+                "lineWidth": 1,
+                "lineStyle": {
+                  "fill": "solid"
+                },
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                }
+              },
+              "color": {
+                "mode": "palette-classic"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "throughput_bps"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Throughput received"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "bps"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "dp_cpu_pct"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "DP CPU (average)"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "percent"
+                  },
+                  {
+                    "id": "min",
+                    "value": 0
+                  },
+                  {
+                    "id": "max",
+                    "value": 100
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "active_core_pct"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "DP CPU (active cores)"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "percent"
+                  },
+                  {
+                    "id": "min",
+                    "value": 0
+                  },
+                  {
+                    "id": "max",
+                    "value": 100
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "hottest_core_pct"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Hottest DP core"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "percent"
+                  },
+                  {
+                    "id": "min",
+                    "value": 0
+                  },
+                  {
+                    "id": "max",
+                    "value": 100
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 10,
+            "w": 12,
+            "x": 0,
+            "y": 80
+          },
+          "id": 13612,
+          "options": {
+            "mapping": "manual",
+            "series": [
+              {
+                "frame": {
+                  "matcher": {
+                    "id": "byIndex",
+                    "options": 0
+                  }
+                },
+                "x": {
+                  "matcher": {
+                    "id": "byName",
+                    "options": "Throughput received"
+                  }
+                },
+                "y": {
+                  "matcher": {
+                    "id": "byName",
+                    "options": "DP CPU (average)"
+                  }
+                },
+                "name": {
+                  "fixed": "DP CPU (average)"
+                }
+              },
+              {
+                "frame": {
+                  "matcher": {
+                    "id": "byIndex",
+                    "options": 0
+                  }
+                },
+                "x": {
+                  "matcher": {
+                    "id": "byName",
+                    "options": "Throughput received"
+                  }
+                },
+                "y": {
+                  "matcher": {
+                    "id": "byName",
+                    "options": "DP CPU (active cores)"
+                  }
+                },
+                "name": {
+                  "fixed": "DP CPU (active cores)"
+                }
+              },
+              {
+                "frame": {
+                  "matcher": {
+                    "id": "byIndex",
+                    "options": 0
+                  }
+                },
+                "x": {
+                  "matcher": {
+                    "id": "byName",
+                    "options": "Throughput received"
+                  }
+                },
+                "y": {
+                  "matcher": {
+                    "id": "byName",
+                    "options": "Hottest DP core"
+                  }
+                },
+                "name": {
+                  "fixed": "Hottest DP core"
+                }
+              }
+            ],
+            "legend": {
+              "calcs": [],
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "single",
+              "sort": "none"
+            }
+          },
+          "pluginVersion": "11.1.0",
+          "targets": [
+            {
+              "datasource": {
+                "type": "influxdb",
+                "uid": "P951FEA4DE68E13C5"
+              },
+              "query": "throughput = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_interfaces\" and r.hostname == \"${hostname}\" and exists r.interface and r.interface =~ /(?i)^ethernet/ and r.interface !~ /\\./ and r._field == \"in_octets\")\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: 1m, fn: mean, createEmpty: false)\n  |> group(columns: [\"_time\"])\n  |> sum()\n  |> group()\n  |> map(fn: (r) => ({ _time: r._time, _field: \"throughput_bps\", _value: r._value * 8.0 }))\n  |> group(columns: [\"_field\"])\ncpu = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r._field == \"cpu_pct\" and r.core == \"average\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: 1m, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"dp_cpu_pct\", _value: r._value }))\n  |> group(columns: [\"_field\"])\nactive = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r._field == \"cpu_active_pct\" and r.core == \"average\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: 1m, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"active_core_pct\", _value: r._value }))\n  |> group(columns: [\"_field\"])\nhottest = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r._field =~ /^cpu_(max_)?pct$/ and r.core != \"average\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: 1m, fn: max, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"hottest_core_pct\", _value: r._value }))\n  |> group(columns: [\"_field\"])\nunion(tables: [throughput, cpu, active, hottest])\n  |> group()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.throughput_bps and exists r.dp_cpu_pct)\n  |> keep(columns: [\"_time\", \"throughput_bps\", \"dp_cpu_pct\", \"active_core_pct\", \"hottest_core_pct\"])\n  |> sort(columns: [\"_time\"])",
+              "refId": "A"
+            }
+          ],
+          "title": "CPU vs Throughput",
+          "type": "xychart",
+          "description": "Dataplane CPU as a function of the received throughput, one point per minute of the selected range: the CPU-versus-throughput curve of a performance test report. Points that pile up at 100% CPU mark the maximum throughput of the platform for this traffic mix.\n\nSources via the PAN-OS XML API, polled by default:\n\n- `show counter interface all` every 20 s\n- `show running resource-monitor minute last 1` every 1 min"
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "pps",
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "spanNulls": false,
+                "showPoints": "never"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/sessions/"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "cps"
+                  },
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  },
+                  {
+                    "id": "custom.lineWidth",
+                    "value": 2
+                  },
+                  {
+                    "id": "custom.fillOpacity",
+                    "value": 0
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 10,
+            "w": 12,
+            "x": 12,
+            "y": 80
+          },
+          "id": 13613,
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull",
+                "mean",
+                "max"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "influxdb",
+                "uid": "P951FEA4DE68E13C5"
+              },
+              "query": "packets = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_sessions\" and r.hostname == \"${hostname}\" and r._field == \"packet_rate_pps\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Packets/s\", _value: r._value }))\n  |> group(columns: [\"_field\"])\ncps = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_sessions\" and r.hostname == \"${hostname}\" and r._field == \"cps\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"New sessions/s\", _value: r._value }))\n  |> group(columns: [\"_field\"])\nunion(tables: [packets, cps])\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
+              "refId": "A"
+            }
+          ],
+          "title": "Packet Rate and Connection Rate",
+          "type": "timeseries",
+          "description": "Dataplane packet rate (left axis) and new connections per second (right axis) from show session info. Connection rate is the limiting figure for small-transaction traffic mixes.\n\nSource: `show session info` via the PAN-OS XML API, polled every 20 s by default."
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "spanNulls": false,
+                "showPoints": "never"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/table/"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "percent"
+                  },
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  },
+                  {
+                    "id": "custom.lineWidth",
+                    "value": 2
+                  },
+                  {
+                    "id": "custom.fillOpacity",
+                    "value": 0
+                  },
+                  {
+                    "id": "min",
+                    "value": 0
+                  },
+                  {
+                    "id": "max",
+                    "value": 100
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 90
+          },
+          "id": 13614,
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull",
+                "mean",
+                "max"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "influxdb",
+                "uid": "P951FEA4DE68E13C5"
+              },
+              "query": "active = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_sessions\" and r.hostname == \"${hostname}\" and r._field == \"sessions_active\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Active\", _value: r._value }))\n  |> group(columns: [\"_field\"])\ntcp = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_sessions\" and r.hostname == \"${hostname}\" and r._field == \"sessions_tcp\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"TCP\", _value: r._value }))\n  |> group(columns: [\"_field\"])\nudp = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_sessions\" and r.hostname == \"${hostname}\" and r._field == \"sessions_udp\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"UDP\", _value: r._value }))\n  |> group(columns: [\"_field\"])\ntable = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_sessions\" and r.hostname == \"${hostname}\" and r._field == \"session_utilization_pct\")\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) }))\n  |> group()\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Session table used\", _value: r._value }))\n  |> group(columns: [\"_field\"])\nunion(tables: [active, tcp, udp, table])\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
+              "refId": "A"
+            }
+          ],
+          "title": "Sessions and Session Table",
+          "type": "timeseries",
+          "description": "Active sessions by protocol (left axis) and session table utilization (right axis).\n\nSource: `show session info` via the PAN-OS XML API, polled every 20 s by default."
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "pps",
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "spanNulls": false,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 12,
+            "y": 90
+          },
+          "id": 13615,
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull",
+                "mean",
+                "max"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "influxdb",
+                "uid": "P951FEA4DE68E13C5"
+              },
+              "query": "drops = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_counters\" and r.hostname == \"${hostname}\" and r._field == \"value\" and r.severity == \"drop\")\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> group(columns: [\"_time\"])\n  |> sum()\n  |> group()\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Dataplane drops/s\", _value: r._value }))\n  |> group(columns: [\"_field\"])\nin_errors = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_interfaces\" and r.hostname == \"${hostname}\" and exists r.interface and r.interface =~ /(?i)^ethernet/ and r.interface !~ /\\./ and r._field == \"in_errors\")\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> group(columns: [\"_time\"])\n  |> sum()\n  |> group()\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Ingress errors/s\", _value: r._value }))\n  |> group(columns: [\"_field\"])\nin_discards = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_interfaces\" and r.hostname == \"${hostname}\" and exists r.interface and r.interface =~ /(?i)^ethernet/ and r.interface !~ /\\./ and r._field == \"in_discards\")\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> group(columns: [\"_time\"])\n  |> sum()\n  |> group()\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Ingress discards/s\", _value: r._value }))\n  |> group(columns: [\"_field\"])\nout_errors = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_interfaces\" and r.hostname == \"${hostname}\" and exists r.interface and r.interface =~ /(?i)^ethernet/ and r.interface !~ /\\./ and r._field == \"out_errors\")\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> group(columns: [\"_time\"])\n  |> sum()\n  |> group()\n  |> map(fn: (r) => ({ _time: r._time, _field: \"Egress errors/s\", _value: r._value }))\n  |> group(columns: [\"_field\"])\nunion(tables: [drops, in_errors, in_discards, out_errors])\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
+              "refId": "A"
+            }
+          ],
+          "title": "Drops and Interface Errors",
+          "type": "timeseries",
+          "description": "Total dataplane drop rate (severity=drop global counters) and hardware errors and discards of the physical ports. Any sustained value during a ramp means the offered load exceeds what the platform forwards cleanly.\n\nSources via the PAN-OS XML API, polled by default:\n\n- `show counter global filter severity drop` every 1 min\n- `show counter global filter aspect dos` every 1 min\n- `show counter interface all` every 20 s"
+        }
+      ],
+      "title": "Load Test",
+      "type": "row"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 66
       },
       "id": 19006,
       "panels": [
@@ -2730,7 +4013,7 @@
             "h": 6,
             "w": 24,
             "x": 0,
-            "y": 57
+            "y": 67
           },
           "id": 11006,
           "options": {
@@ -2861,7 +4144,7 @@
             "h": 4,
             "w": 24,
             "x": 0,
-            "y": 63
+            "y": 73
           },
           "id": 11007,
           "options": {
@@ -3014,7 +4297,7 @@
             "h": 4,
             "w": 24,
             "x": 0,
-            "y": 67
+            "y": 77
           },
           "id": 11008,
           "options": {
@@ -3048,7 +4331,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 57
+        "y": 67
       },
       "id": 19001,
       "panels": [
@@ -3075,7 +4358,7 @@
             "h": 7,
             "w": 12,
             "x": 0,
-            "y": 58
+            "y": 68
           },
           "id": 10008,
           "options": {
@@ -3106,7 +4389,7 @@
           ],
           "title": "Throughput ${interface}",
           "type": "timeseries",
-          "description": "Repeated for every active physical Ethernet port (hardware ibytes/obytes) and every logical interface with counters: subinterfaces, tunnels, VLAN, loopback and aggregate interfaces (ifnet counters of show counter interface all).\n\nSource: `show counter interface all` via the PAN-OS XML API, polled every 20 s by default.",
+          "description": "Repeated for every active physical Ethernet port (MAC-level port rx-bytes/tx-bytes, including offloaded flows) and every logical interface with counters: subinterfaces, tunnels, VLAN, loopback and aggregate interfaces (ifnet counters of show counter interface all).\n\nSource: `show counter interface all` via the PAN-OS XML API, polled every 20 s by default.",
           "repeat": "interface",
           "repeatDirection": "h",
           "maxPerRow": 2
@@ -3121,7 +4404,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 58
+        "y": 68
       },
       "id": 19008,
       "panels": [
@@ -3148,7 +4431,7 @@
             "h": 10,
             "w": 12,
             "x": 0,
-            "y": 59
+            "y": 69
           },
           "id": 10009,
           "options": {
@@ -3201,7 +4484,7 @@
             "h": 10,
             "w": 12,
             "x": 12,
-            "y": 59
+            "y": 69
           },
           "id": 10010,
           "options": {
@@ -3235,7 +4518,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 59
+        "y": 69
       },
       "id": 19004,
       "panels": [
@@ -3262,7 +4545,7 @@
             "h": 10,
             "w": 24,
             "x": 0,
-            "y": 60
+            "y": 70
           },
           "id": 10011,
           "options": {
@@ -3308,7 +4591,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 60
+        "y": 70
       },
       "id": 19009,
       "panels": [
@@ -3333,9 +4616,9 @@
           },
           "gridPos": {
             "h": 8,
-            "w": 12,
+            "w": 24,
             "x": 0,
-            "y": 61
+            "y": 71
           },
           "id": 13101,
           "options": {
@@ -3364,9 +4647,12 @@
               "refId": "A"
             }
           ],
-          "title": "VSYS Sessions",
+          "title": "VSYS Sessions - ${vsys}",
           "type": "timeseries",
-          "description": "Sessions per VSYS summed across dataplanes from show session meter. The limit appears when a VSYS session resource limit is configured.\n\nSources via the PAN-OS XML API, polled by default:\n\n- `show session meter` every 1 min\n- `show session info (per VSYS)` every 1 min"
+          "description": "Sessions per VSYS summed across dataplanes from show session meter. The limit appears when a VSYS session resource limit is configured.\n\nSources via the PAN-OS XML API, polled by default:\n\n- `show session meter` every 1 min\n- `show session info (per VSYS)` every 1 min",
+          "repeat": "vsys",
+          "repeatDirection": "h",
+          "maxPerRow": 4
         },
         {
           "datasource": {
@@ -3389,9 +4675,9 @@
           },
           "gridPos": {
             "h": 8,
-            "w": 12,
-            "x": 12,
-            "y": 61
+            "w": 24,
+            "x": 0,
+            "y": 79
           },
           "id": 13103,
           "options": {
@@ -3420,9 +4706,12 @@
               "refId": "A"
             }
           ],
-          "title": "VSYS CPS",
+          "title": "VSYS CPS - ${vsys}",
           "type": "timeseries",
-          "description": "New sessions per second and packet rate of this VSYS from show session info scoped to the VSYS (SNMP panVsysTotalCps equivalent). PAN-OS exposes no per-zone CPS through the XML API.\n\nSources via the PAN-OS XML API, polled by default:\n\n- `show session meter` every 1 min\n- `show session info (per VSYS)` every 1 min"
+          "description": "New sessions per second and packet rate of this VSYS from show session info scoped to the VSYS (SNMP panVsysTotalCps equivalent). PAN-OS exposes no per-zone CPS through the XML API.\n\nSources via the PAN-OS XML API, polled by default:\n\n- `show session meter` every 1 min\n- `show session info (per VSYS)` every 1 min",
+          "repeat": "vsys",
+          "repeatDirection": "h",
+          "maxPerRow": 4
         },
         {
           "datasource": {
@@ -3447,7 +4736,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 69
+            "y": 87
           },
           "id": 13102,
           "options": {
@@ -3476,15 +4765,16 @@
               "refId": "A"
             }
           ],
-          "title": "VSYS Throughput by Zone",
+          "title": "VSYS Throughput by Zone - ${vsys}",
           "type": "timeseries",
-          "description": "Logical interface octet counters of this VSYS summed by zone. In is traffic received from the zone.\n\nSource: `show counter interface all` via the PAN-OS XML API, polled every 20 s by default."
+          "description": "Logical interface octet counters of this VSYS summed by zone. In is traffic received from the zone.\n\nSource: `show counter interface all` via the PAN-OS XML API, polled every 20 s by default.",
+          "repeat": "vsys",
+          "repeatDirection": "h",
+          "maxPerRow": 2
         }
       ],
-      "title": "VSYS ${vsys}",
-      "type": "row",
-      "repeat": "vsys",
-      "repeatDirection": "v"
+      "title": "VSYS",
+      "type": "row"
     },
     {
       "collapsed": true,
@@ -3492,7 +4782,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 61
+        "y": 71
       },
       "id": 19010,
       "panels": [
@@ -3519,7 +4809,7 @@
             "h": 10,
             "w": 12,
             "x": 0,
-            "y": 62
+            "y": 72
           },
           "id": 13111,
           "options": {
@@ -3575,7 +4865,7 @@
             "h": 10,
             "w": 12,
             "x": 12,
-            "y": 62
+            "y": 72
           },
           "id": 13114,
           "options": {
@@ -3631,7 +4921,7 @@
             "h": 10,
             "w": 24,
             "x": 0,
-            "y": 72
+            "y": 82
           },
           "id": 13113,
           "options": {
@@ -3684,7 +4974,7 @@
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 82
+            "y": 92
           },
           "id": 13115,
           "options": {
@@ -3718,7 +5008,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 62
+        "y": 72
       },
       "id": 19002,
       "panels": [
@@ -3764,12 +5054,12 @@
             "overrides": []
           },
           "gridPos": {
-            "h": 10,
-            "w": 12,
+            "h": 9,
+            "w": 24,
             "x": 0,
-            "y": 63
+            "y": 73
           },
-          "id": 10012,
+          "id": 13201,
           "options": {
             "legend": {
               "calcs": [
@@ -3792,13 +5082,16 @@
                 "type": "influxdb",
                 "uid": "P951FEA4DE68E13C5"
               },
-              "query": "from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r.dataplane == \"${dataplane}\" and r.core != \"average\" and r._field == \"cpu_pct\")\n  |> map(fn: (r) => ({ r with _field: \"Core \" + r.core }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
+              "query": "cores = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r.dataplane == \"${dataplane}\" and r._field == \"cpu_pct\")\naverage = cores\n  |> filter(fn: (r) => r.core == \"average\")\n  |> map(fn: (r) => ({ r with _field: \"Average (all cores)\" }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\nactive = cores\n  |> filter(fn: (r) => r.core != \"average\" and r._value > 0.0)\n  |> map(fn: (r) => ({ r with _field: \"Average (active cores)\" }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\nhottest = cores\n  |> filter(fn: (r) => r.core != \"average\")\n  |> map(fn: (r) => ({ r with _field: \"Hottest core\" }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\npeak = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r.dataplane == \"${dataplane}\" and r._field == \"cpu_max_pct\" and r.core != \"average\")\n  |> map(fn: (r) => ({ r with _field: \"Hottest core (peak)\", _value: float(v: r._value) }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\nunion(tables: [average, active, hottest, peak])\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
               "refId": "A"
             }
           ],
-          "title": "CPU per Core - ${dataplane}",
+          "title": "CPU Summary - ${dataplane}",
           "type": "timeseries",
-          "description": "One repeated row is created for every dataplane returned by PAN-OS.\n\nSource: `show running resource-monitor minute last 1` via the PAN-OS XML API, polled every 1 min by default."
+          "description": "The all-core average matches SNMP. Cores reporting 0% (not used for packet processing) are excluded from the active-core average, which shows the real load of the packet-processing cores. Hottest core is the busiest one-minute average; the peak series is the highest per-core value sampled within each minute.\n\nSource: `show running resource-monitor minute last 1` via the PAN-OS XML API, polled every 1 min by default.",
+          "repeat": "dataplane",
+          "repeatDirection": "h",
+          "maxPerRow": 4
         },
         {
           "datasource": {
@@ -3808,40 +5101,35 @@
           "fieldConfig": {
             "defaults": {
               "unit": "percent",
-              "custom": {
-                "drawStyle": "line",
-                "lineInterpolation": "linear",
-                "lineWidth": 1,
-                "fillOpacity": 8,
-                "spanNulls": false,
-                "showPoints": "never"
-              },
               "min": 0,
-              "max": 100
+              "max": 100,
+              "decimals": 0,
+              "color": {
+                "mode": "continuous-GrYlRd"
+              },
+              "custom": {
+                "fillOpacity": 85,
+                "lineWidth": 0
+              }
             },
             "overrides": []
           },
           "gridPos": {
             "h": 10,
-            "w": 12,
-            "x": 12,
-            "y": 63
+            "w": 24,
+            "x": 0,
+            "y": 82
           },
-          "id": 10013,
+          "id": 13202,
           "options": {
+            "rowHeight": 0.9,
+            "showValue": "never",
+            "colWidth": 0.95,
             "legend": {
-              "calcs": [
-                "lastNotNull",
-                "mean",
-                "max"
-              ],
-              "displayMode": "table",
-              "placement": "bottom",
-              "showLegend": true
+              "showLegend": false
             },
             "tooltip": {
-              "mode": "multi",
-              "sort": "none"
+              "mode": "single"
             }
           },
           "targets": [
@@ -3850,13 +5138,16 @@
                 "type": "influxdb",
                 "uid": "P951FEA4DE68E13C5"
               },
-              "query": "from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_resources\" and r.hostname == \"${hostname}\" and r.dataplane == \"${dataplane}\" and r._field == \"utilization_pct\")\n  |> map(fn: (r) => ({ r with _field: r.resource }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
+              "query": "import \"strings\"\nfrom(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r.dataplane == \"${dataplane}\" and r.core != \"average\" and r._field == \"cpu_pct\")\n  |> map(fn: (r) => ({ r with _field: \"Core \" + (if strings.strlen(v: r.core) == 1 then \"00\" else if strings.strlen(v: r.core) == 2 then \"0\" else \"\") + r.core }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
               "refId": "A"
             }
           ],
-          "title": "Resource Utilization - ${dataplane}",
-          "type": "timeseries",
-          "description": "Session, packet-buffer, packet-descriptor and software-tag pressure reported by resource-monitor.\n\nSource: `show running resource-monitor minute last 1` via the PAN-OS XML API, polled every 1 min by default."
+          "title": "Core Load Map - ${dataplane}",
+          "type": "status-history",
+          "description": "One line per core colored by load, readable even on 64+ core dataplanes.\n\nSource: `show running resource-monitor minute last 1` via the PAN-OS XML API, polled every 1 min by default.",
+          "repeat": "dataplane",
+          "repeatDirection": "h",
+          "maxPerRow": 2
         },
         {
           "datasource": {
@@ -3900,12 +5191,12 @@
             "overrides": []
           },
           "gridPos": {
-            "h": 12,
-            "w": 12,
+            "h": 10,
+            "w": 24,
             "x": 0,
-            "y": 73
+            "y": 92
           },
-          "id": 13201,
+          "id": 10012,
           "options": {
             "legend": {
               "calcs": [
@@ -3928,13 +5219,16 @@
                 "type": "influxdb",
                 "uid": "P951FEA4DE68E13C5"
               },
-              "query": "cores = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r.dataplane == \"${dataplane}\" and r._field == \"cpu_pct\")\naverage = cores\n  |> filter(fn: (r) => r.core == \"average\")\n  |> map(fn: (r) => ({ r with _field: \"Average (all cores)\" }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\nactive = cores\n  |> filter(fn: (r) => r.core != \"average\" and r._value > 0.0)\n  |> map(fn: (r) => ({ r with _field: \"Average (active cores)\" }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\nhottest = cores\n  |> filter(fn: (r) => r.core != \"average\")\n  |> map(fn: (r) => ({ r with _field: \"Hottest core\" }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\npeak = from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r.dataplane == \"${dataplane}\" and r._field == \"cpu_max_pct\" and r.core != \"average\")\n  |> map(fn: (r) => ({ r with _field: \"Hottest core (peak)\", _value: float(v: r._value) }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\nunion(tables: [average, active, hottest, peak])\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
+              "query": "from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r.dataplane == \"${dataplane}\" and r.core != \"average\" and r._field == \"cpu_pct\")\n  |> map(fn: (r) => ({ r with _field: \"Core \" + r.core }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
               "refId": "A"
             }
           ],
-          "title": "CPU Summary - ${dataplane}",
+          "title": "CPU per Core - ${dataplane}",
           "type": "timeseries",
-          "description": "The all-core average matches SNMP. Cores reporting 0% (not used for packet processing) are excluded from the active-core average, which shows the real load of the packet-processing cores. Hottest core is the busiest one-minute average; the peak series is the highest per-core value sampled within each minute.\n\nSource: `show running resource-monitor minute last 1` via the PAN-OS XML API, polled every 1 min by default."
+          "description": "One panel is created for every dataplane returned by PAN-OS.\n\nSource: `show running resource-monitor minute last 1` via the PAN-OS XML API, polled every 1 min by default.",
+          "repeat": "dataplane",
+          "repeatDirection": "h",
+          "maxPerRow": 2
         },
         {
           "datasource": {
@@ -3944,35 +5238,40 @@
           "fieldConfig": {
             "defaults": {
               "unit": "percent",
-              "min": 0,
-              "max": 100,
-              "decimals": 0,
-              "color": {
-                "mode": "continuous-GrYlRd"
-              },
               "custom": {
-                "fillOpacity": 85,
-                "lineWidth": 0
-              }
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "spanNulls": false,
+                "showPoints": "never"
+              },
+              "min": 0,
+              "max": 100
             },
             "overrides": []
           },
           "gridPos": {
-            "h": 12,
-            "w": 12,
-            "x": 12,
-            "y": 73
+            "h": 9,
+            "w": 24,
+            "x": 0,
+            "y": 102
           },
-          "id": 13202,
+          "id": 10013,
           "options": {
-            "rowHeight": 0.9,
-            "showValue": "never",
-            "colWidth": 0.95,
             "legend": {
-              "showLegend": false
+              "calcs": [
+                "lastNotNull",
+                "mean",
+                "max"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
             },
             "tooltip": {
-              "mode": "single"
+              "mode": "multi",
+              "sort": "none"
             }
           },
           "targets": [
@@ -3981,19 +5280,20 @@
                 "type": "influxdb",
                 "uid": "P951FEA4DE68E13C5"
               },
-              "query": "import \"strings\"\nfrom(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_cpu\" and r.hostname == \"${hostname}\" and r.dataplane == \"${dataplane}\" and r.core != \"average\" and r._field == \"cpu_pct\")\n  |> map(fn: (r) => ({ r with _field: \"Core \" + (if strings.strlen(v: r.core) == 1 then \"00\" else if strings.strlen(v: r.core) == 2 then \"0\" else \"\") + r.core }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
+              "query": "from(bucket: \"firewalls\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"paloalto_api_dataplane_resources\" and r.hostname == \"${hostname}\" and r.dataplane == \"${dataplane}\" and r._field == \"utilization_pct\")\n  |> map(fn: (r) => ({ r with _field: r.resource }))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
               "refId": "A"
             }
           ],
-          "title": "Core Load Map - ${dataplane}",
-          "type": "status-history",
-          "description": "One line per core colored by load, readable even on 64+ core dataplanes.\n\nSource: `show running resource-monitor minute last 1` via the PAN-OS XML API, polled every 1 min by default."
+          "title": "Resource Utilization - ${dataplane}",
+          "type": "timeseries",
+          "description": "Session, packet-buffer, packet-descriptor and software-tag pressure reported by resource-monitor.\n\nSource: `show running resource-monitor minute last 1` via the PAN-OS XML API, polled every 1 min by default.",
+          "repeat": "dataplane",
+          "repeatDirection": "h",
+          "maxPerRow": 4
         }
       ],
-      "title": "Dataplane ${dataplane}",
-      "type": "row",
-      "repeat": "dataplane",
-      "repeatDirection": "v"
+      "title": "Dataplanes",
+      "type": "row"
     },
     {
       "collapsed": true,
@@ -4001,7 +5301,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 63
+        "y": 73
       },
       "id": 19007,
       "panels": [
@@ -4028,7 +5328,7 @@
             "h": 9,
             "w": 12,
             "x": 0,
-            "y": 64
+            "y": 74
           },
           "id": 10014,
           "options": {
@@ -4084,7 +5384,7 @@
             "h": 9,
             "w": 12,
             "x": 12,
-            "y": 64
+            "y": 74
           },
           "id": 10015,
           "options": {
@@ -4127,7 +5427,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 64
+        "y": 74
       },
       "id": 19003,
       "panels": [
@@ -4154,7 +5454,7 @@
             "h": 9,
             "w": 12,
             "x": 0,
-            "y": 65
+            "y": 75
           },
           "id": 13301,
           "options": {
@@ -4210,7 +5510,7 @@
             "h": 9,
             "w": 12,
             "x": 12,
-            "y": 65
+            "y": 75
           },
           "id": 13302,
           "options": {
@@ -4266,7 +5566,7 @@
             "h": 9,
             "w": 12,
             "x": 0,
-            "y": 74
+            "y": 84
           },
           "id": 13303,
           "options": {
@@ -4322,7 +5622,7 @@
             "h": 9,
             "w": 12,
             "x": 12,
-            "y": 74
+            "y": 84
           },
           "id": 13304,
           "options": {
@@ -4378,7 +5678,7 @@
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 83
+            "y": 93
           },
           "id": 13305,
           "options": {
@@ -4421,7 +5721,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 65
+        "y": 75
       },
       "id": 19011,
       "panels": [
@@ -4448,7 +5748,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 66
+            "y": 76
           },
           "id": 10016,
           "options": {
@@ -4501,7 +5801,7 @@
             "h": 10,
             "w": 24,
             "x": 0,
-            "y": 78
+            "y": 88
           },
           "id": 13311,
           "options": {
@@ -4535,7 +5835,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 66
+        "y": 76
       },
       "id": 19012,
       "panels": [
@@ -4563,7 +5863,7 @@
             "h": 9,
             "w": 12,
             "x": 0,
-            "y": 67
+            "y": 77
           },
           "id": 13501,
           "options": {
@@ -4620,7 +5920,7 @@
             "h": 9,
             "w": 12,
             "x": 12,
-            "y": 67
+            "y": 77
           },
           "id": 13502,
           "options": {
@@ -4770,7 +6070,7 @@
             "h": 4,
             "w": 24,
             "x": 0,
-            "y": 76
+            "y": 86
           },
           "id": 13503,
           "options": {
@@ -4826,7 +6126,7 @@
             "h": 4,
             "w": 4,
             "x": 0,
-            "y": 80
+            "y": 90
           },
           "id": 13504,
           "options": {
@@ -4916,7 +6216,7 @@
             "h": 8,
             "w": 20,
             "x": 4,
-            "y": 80
+            "y": 90
           },
           "id": 13505,
           "options": {
@@ -4968,7 +6268,7 @@
             "h": 4,
             "w": 4,
             "x": 0,
-            "y": 84
+            "y": 94
           },
           "id": 13506,
           "options": {
@@ -5023,7 +6323,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 88
+            "y": 98
           },
           "id": 13507,
           "options": {
@@ -5066,7 +6366,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 67
+        "y": 77
       },
       "id": 19005,
       "panels": [
@@ -5093,7 +6393,7 @@
             "h": 10,
             "w": 12,
             "x": 0,
-            "y": 68
+            "y": 78
           },
           "id": 10017,
           "options": {
@@ -5149,7 +6449,7 @@
             "h": 10,
             "w": 12,
             "x": 12,
-            "y": 68
+            "y": 78
           },
           "id": 10018,
           "options": {
@@ -5207,7 +6507,7 @@
             "h": 10,
             "w": 12,
             "x": 0,
-            "y": 78
+            "y": 88
           },
           "id": 10019,
           "options": {
@@ -5367,7 +6667,7 @@
             "h": 10,
             "w": 12,
             "x": 12,
-            "y": 78
+            "y": 88
           },
           "id": 13401,
           "options": {
@@ -5416,7 +6716,7 @@
             "h": 9,
             "w": 12,
             "x": 0,
-            "y": 88
+            "y": 98
           },
           "id": 10022,
           "options": {
@@ -5472,7 +6772,7 @@
             "h": 9,
             "w": 12,
             "x": 12,
-            "y": 88
+            "y": 98
           },
           "id": 10023,
           "options": {
@@ -5730,6 +7030,6 @@
   "timezone": "browser",
   "title": "Palo Alto API Chassis Monitoring",
   "uid": "paloalto-api-chassis",
-  "version": 3,
+  "version": 4,
   "weekStart": ""
 }

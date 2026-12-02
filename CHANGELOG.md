@@ -1,5 +1,65 @@
 # Changelog
 
+## 1.7.0 - 2026-12-02
+
+### Added
+
+- Optional Grafana image renderer (`docker-compose.renderer.yaml`) to export panels and dashboards as PNG for people without Grafana access, for example load-test graphs in a report. Off by default; enabled by adding `COMPOSE_FILE=docker-compose.yaml:docker-compose.renderer.yaml` and a `GRAFANA_RENDERER_TOKEN` to `.env`, then `./generate.sh`. The renderer publishes no port and shares its token with Grafana; `GRAFANA_RENDERER_TIMEZONE` sets the time zone of graph axes. Its image is built locally from `grafana/grafana-image-renderer:v5.12.12` with the Debian packages upgraded (`renderer/Dockerfile`): the upstream release carried 109 fixable HIGH/CRITICAL Chromium CVEs, the built image none. Dependabot bumps the base release. Measured on the reference host: about 2.1 GB of disk, a 45 s build, about 15 s and 200 MB of RAM per render.
+
+### Changed
+
+- `generate.sh` builds every locally built image (`docker compose build`) instead of Telegraf only, so the optional image renderer is rebuilt too when enabled; without it the behavior is unchanged.
+
+## 1.6.0 - 2026-12-02
+
+### Added
+
+- **Throughput Received: Dataplane vs Offloaded** panel in the general section of both Palo Alto API dashboards: the received throughput of the physical ports split into dataplane and offloaded (port minus dataplane) traffic, stacked, with the total line. The API collector now also stores the dataplane `ibytes` / `obytes` of each physical port as `dp_in_octets` / `dp_out_octets`, only when the MAC-level `port` block exists, so a missing port counter never reads as zero offload. Small platforms refresh the port counters late and in bursts, so the estimate takes the smaller of two consecutive window differences over windows of at least 2 minutes, floored at 5% of the total. Rebuild the Telegraf image (`./generate.sh`) to apply.
+- **CPS** tile in the header of the Palo Alto SNMP dashboards (standard and chassis), like the API dashboards: current connections per second from `panSessionCps` with a 30-minute sparkline.
+
+### Security
+
+- Telegraf image vulnerabilities fixed: the image scan failed on `main` and on every pull request since 2026-11-30, when the exception for `CVE-2026-78661` (`golang.org/x/net/html` in Telegraf 1.40.3) expired, and on seven HIGH findings. The image now builds from `telegraf:1.40.4-alpine`, which ships the fixed Go dependency, and runs `apk upgrade` so the fixed Alpine packages (busybox 1.37.0-r31 for `CVE-2026-140044`, OpenSSL 3.5.10 for `CVE-2026-107494` and `CVE-2026-124709`) are installed before the upstream image is rebuilt. The scan reports no HIGH or CRITICAL finding and `.trivyignore.yaml` no longer holds any exception.
+
+### Fixed
+
+- `generate.sh` skipped SNMP discovery on a fresh install unpacked from the GitHub archive, and crashed on the next run with Docker Compose v5.1: `Could not find the Telegraf image for SNMP discovery`, then `CalledProcessError` on `docker compose images -q telegraf`. Compose names the built image after the project directory (`fw-monitoring-main-telegraf` for `FW-Monitoring-main`), while the generator only knew `fw-monitoring-telegraf`, and `docker compose images` lists only images of existing containers and exits non-zero on Compose v5.1. The generator now treats `docker compose images` as a silent hint and looks the image up by the name Compose gives it (`docker compose config --no-interpolate`, which reads no secret). Without discovery, PAN-OS version, chassis mode and version-gated tables were not detected.
+- Palo Alto SNMP dashboards (standard and chassis) showed a steady load as a saw-tooth: a constant 97.5 Gb/s traffic-generator test read between 70 and 128 Gb/s. PAN-OS refreshes the IF-MIB `ifHCInOctets` / `ifHCOutOctets` counters in steps, about every 12 s on a PA-5580 (measured with a 1 s probe), out of phase with the 20 s poll, so each 20 s rate covered one or two refreshes. Throughput is now averaged over a window picked in a new **Throughput averaged over** selector at the top of the dashboard (2, 5 or 10 minutes, 5 by default, or Grafana's interval when it is longer; its ⓘ tooltip explains why) in **Throughput Global Interfaces**, **Throughput ${interface}**, the Load Test peak tiles and the throughput lines of **Throughput vs Dataplane CPU**, whose CPU lines keep their 20 s resolution. **CPU vs Throughput** now plots one point per selected window. A window catches a whole number of counter refreshes, so its error is about one refresh period over its length: a first 2-minute window still drew a regular 90 to 105 Gb/s zigzag on the same test (±5%), 5 minutes reads within ±2% and 10 minutes within ±1%; 2 minutes still shows a load ramp in more detail. Only complete windows are drawn: the first one reads data from before the range and the window still in progress is hidden, which removes the false drop at the right edge of a live graph; the last point can therefore be one window old. Polling faster does not fix this and was not changed. Grafana reloads the provisioned files.
+
+### Changed
+
+- Dependencies: PyYAML `>=6.0.4`, coverage `>=7.17.5` (development), `actions/setup-python` 7.1.0 and `actions/upload-artifact` 7.0.2 in CI.
+
+## 1.5.0 - 2026-09-24
+
+### Added
+
+- **DP CPU (active cores)** on the Palo Alto API dashboards (standard and chassis): a tile next to **DP CPU (avg)**, a line in **CPU MP / DP**, and a series in the Load Test ramp and CPU vs Throughput scatter plot. PAN-OS lists every core of a dataplane in `resource-monitor`, but only the pan task cores process packets (80 of the 128 listed on a PA-5580 dataplane); the others stay at 0% and pull down the all-core average, which is also the value SNMP reports. During a PA-5580 load test the all-core average read 45% while the packet-processing cores ran at 72%. The collector now writes `cpu_active_pct` (mean of the cores with any load during the minute) and `active_cores` on each dataplane's `core=average` point; the all-core value is unchanged and still matches SNMP. The overview strip now holds nine tiles. Rebuild the Telegraf image (`./generate.sh`) to apply.
+
+## 1.4.5 - 2026-09-24
+
+### Fixed
+
+- Palo Alto API dashboards under-reported throughput when traffic is hardware-offloaded: a load test with half its traffic offloaded read 47 Gb/s on the API dashboard against 97 Gb/s on the wire. The collector used the `ibytes` / `obytes` counters of `show counter interface all`, which the dataplane maintains and which miss offloaded flows. It now reads the MAC-level port counters (`port/rx-bytes` / `port/tx-bytes`, and unicast + multicast + broadcast frames for packets/s) of the same response, the counter SNMP `ifHCInOctets` returns, and falls back to the old counters only when the port block is absent. Field names are unchanged. Rebuild the Telegraf image (`./generate.sh`) to apply; rate panels show a single spike at the first poll after the upgrade, when the cumulative counters switch source. Per-zone, per-VSYS and logical-interface throughput still come from the dataplane `ifnet` counters and can under-report offloaded flows.
+
+## 1.4.4 - 2026-09-24
+
+### Fixed
+
+- The **CPU vs Throughput** scatter plot of the Load Test section was still empty after 1.4.3. The panel declared no `pluginVersion`, so Grafana applied the pre-11.1 XY Chart migration, which expects the old string-based series format and left the panel with no field to plot. The five scatter panels now declare `pluginVersion` 11.1.0 and the frame matcher Grafana writes itself; Grafana reloads the provisioned files.
+
+## 1.4.3 - 2026-09-24
+
+### Fixed
+
+- The **CPU vs Throughput** scatter plot of the Load Test section showed **No data** in the five dashboards: its manual series mapping matched fields by the raw Flux column names while the panel overrides rename them, and Grafana matches by display name. The series matchers now use the display names; Grafana reloads the provisioned files.
+
+## 1.4.2 - 2026-09-24
+
+### Added
+
+- A collapsed **Load Test** section right under the overview of the five dashboards (Palo Alto SNMP, Palo Alto Chassis SNMP, Fortinet SNMP, Palo Alto API, Palo Alto API Chassis) for capacity ramps driven by a traffic generator: eight peak tiles reduced over the selected time range (throughput received and sent, packets/s, CPS, sessions, dataplane CPU, packet buffer or busiest processor, packets dropped during the range), a **Throughput vs CPU** ramp with the dataplane CPU on a right axis, a **CPU vs Throughput** scatter plot (one point per minute, the curve of vendor test reports), packet and connection rates, sessions with session-table utilization (NPU offload on Fortinet), and dataplane drops with interface errors. No collector or SNMP template change; Grafana reloads the provisioned files. Usage is described in the README section "Follow a Load Test".
+
 ## 1.4.1 - 2026-09-23
 
 ### Fixed

@@ -1,0 +1,35 @@
+# Optional Grafana image renderer: exports panels and dashboards as PNG/PDF
+# from Grafana (Share > Export), for example to send load-test graphs to
+# someone who has no access to Grafana.
+#
+# Disabled by default. To enable it, add these two lines to .env and run
+# ./generate.sh (or `docker compose up -d`):
+#
+#   COMPOSE_FILE=docker-compose.yaml:docker-compose.renderer.yaml
+#   GRAFANA_RENDERER_TOKEN=<long random value, e.g. `openssl rand -hex 32`>
+#
+# The renderer runs a headless Chromium: the image is about 2.1 GB on disk
+# and each render uses a few hundred MB of RAM while it runs. It publishes no
+# port; only Grafana reaches it on the Compose network, and both sides share
+# GRAFANA_RENDERER_TOKEN (the renderer's built-in default token is "-").
+services:
+  renderer:
+    # Built locally from the pinned upstream image with the Debian packages
+    # upgraded, so Chromium carries the latest security fixes (renderer/Dockerfile).
+    build: ./renderer
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "25m"
+        max-file: "10"
+    environment:
+      AUTH_TOKEN: ${GRAFANA_RENDERER_TOKEN:?Set GRAFANA_RENDERER_TOKEN in .env to enable the image renderer}
+      # Graph axes are drawn in this time zone (the renderer defaults to UTC).
+      BROWSER_TIMEZONE: ${GRAFANA_RENDERER_TIMEZONE:-Etc/UTC}
+
+  grafana:
+    environment:
+      GF_RENDERING_SERVER_URL: http://renderer:8081/render
+      GF_RENDERING_CALLBACK_URL: http://grafana:3000/
+      GF_RENDERING_RENDERER_TOKEN: ${GRAFANA_RENDERER_TOKEN:?Set GRAFANA_RENDERER_TOKEN in .env to enable the image renderer}
