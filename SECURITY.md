@@ -39,12 +39,8 @@ The image scan always reports every HIGH and CRITICAL finding. It blocks release
 
 ## Temporary Risk Acceptance
 
-`CVE-2026-78661` in the `golang.org/x/net/html` parser embedded in Telegraf 1.40.3 is temporarily accepted until 2026-11-30 because:
+No exception is currently accepted: `.trivyignore.yaml` is empty. A new exception must name the CVE and the affected path, explain why the vulnerable code path is not reachable through the shipped configuration, and expire automatically. It must be removed as soon as a stable upstream image includes the fix, and its expiry must not be extended without a new review.
 
-- Telegraf 1.40.3 is the latest stable upstream release at the time of review;
-- this stack enables SNMP and `execd` inputs, which parse no HTML, so the vulnerable code path is not reachable through the shipped configuration;
-- the exception is restricted to `/usr/bin/telegraf` and expires automatically.
-
-The exception must be removed immediately when a stable upstream Telegraf image includes the fixed dependency. Expiry must not be extended without a new review.
+The Dockerfile runs `apk upgrade` on the upstream Telegraf image so that Alpine security fixes (busybox, OpenSSL, ...) are installed even before the upstream image is rebuilt on them.
 
 The runtime image uses the official Alpine variant to minimize the installed operating-system package set. Debian is used only as a disposable build stage for downloading standard MIB text files; no Debian executable, library, or package database is copied into the runtime image.
