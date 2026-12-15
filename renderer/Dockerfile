@@ -7,7 +7,7 @@
 # bumps the tag below; each bump invalidates the build cache, so the next
 # ./generate.sh upgrades the packages again. For an immediate refresh:
 #   docker compose build --pull --no-cache renderer
-FROM grafana/grafana-image-renderer:v5.12.12
+FROM grafana/grafana-image-renderer:v5.12.14
 
 USER root
 RUN apt-get update && \
